@@ -452,3 +452,47 @@ def generate_reference(profile: dict) -> bytes:
     except (KeyError, IndexError, TypeError, ValueError):
         raise VoiceAIError("The voice model returned no audio.") from None
     return _clean_wav(audio)
+
+
+# Studio sample voices -> closest OpenAI base voice, for the backup renderer.
+CAST_VOICES = {"Theo": "verse", "Mara": "sage", "Ben": "onyx"}
+
+
+def backup_voice(profile: dict | None, character_id: str) -> str:
+    """OpenAI voice for a cast member or character version."""
+    if character_id in CAST_VOICES:
+        return CAST_VOICES[character_id]
+    profile = profile or {}
+    if profile.get("openai_voice") in VOICES:
+        return profile["openai_voice"]
+    return CAST_VOICES.get(profile.get("seed", ""), "alloy")
+
+
+def perform_line(text: str, voice: str, direction: str, emotion: str) -> bytes:
+    """Render one dialogue line as MP3 with gpt-audio (the backup renderer)."""
+    if voice not in VOICES:
+        voice = "alloy"
+    text = " ".join(text.split())
+    if not text:
+        raise VoiceAIError("The line has no text to perform.")
+    data = _openai("chat/completions", {
+        "model": _model("OPENAI_VOICE_MODEL", "gpt-audio-1.5"),
+        "modalities": ["text", "audio"],
+        "audio": {"voice": voice, "format": "mp3"},
+        "messages": [
+            {"role": "system", "content": (
+                "You are a voice actor recording one line of film dialogue. The performance notes "
+                "below describe HOW to sound (voice, accent, pace, emotion). They are private notes: "
+                "never say any word from them aloud, never describe your voice, never add a sound "
+                "label, greeting, intro or commentary.\n"
+                "Your entire output is the user's line, spoken once, word for word, in character.\n\n"
+                "PERFORMANCE NOTES (do not speak):\n"
+                f"Emotion: {emotion}\n{direction[:1500]}"
+            )},
+            {"role": "user", "content": text},
+        ],
+    }, timeout=120)
+    try:
+        return base64.b64decode(data["choices"][0]["message"]["audio"]["data"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise VoiceAIError("The voice model returned no audio.") from None

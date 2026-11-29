@@ -386,6 +386,11 @@ export function Player({
           <b>
             {voice} <span>/</span>{" "}
             {take.source === "sample" ? "Sample recording" : "Generated take"}
+            {take.engine === "openai" && (
+              <span className="engine-badge" title="Chatterbox was unavailable; rendered with the OpenAI backup voice">
+                OpenAI backup voice
+              </span>
+            )}
           </b>
           <div className="player-meta-badges">
             <span className="take-emotion-badge">

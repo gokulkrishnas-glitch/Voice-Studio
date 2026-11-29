@@ -170,6 +170,8 @@ export interface Take {
   voice: string;
   emotion: string;
   composite_media?: string;
+  /** Generated takes: "chatterbox", or "openai" for the backup renderer. */
+  engine?: string;
 }
 export interface Job {
   id: string;

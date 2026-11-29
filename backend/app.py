@@ -22,7 +22,7 @@ from .provider import PRESETS, REFERENCE_LIMIT, ProviderFailure, VoiceDirector
 from .mailer import Mailer
 from .mixdown import MixOptions
 from .soundscapes import COMPOSITE_LEAD_IN
-from .store import SAMPLE_MOVIE, ROOT, Problem, Store
+from .store import CAST, SAMPLE_MOVIE, ROOT, Problem, Store
 from .voice_profiler import VoiceAIError, ai_predict_voice, generate_reference
 
 
@@ -162,6 +162,40 @@ class CollaboratorRole(BaseModel):
     role: str = Field(pattern="^(editor|viewer)$")
 
 
+def backup_available():
+    """gpt-audio backup renderer: on unless VOICE_BACKUP=0 or no OpenAI key."""
+    return bool(os.getenv("OPENAI_API_KEY")) and os.getenv("VOICE_BACKUP", "1").strip() != "0"
+
+
+def render_backup(store, recipe):
+    """Render a recipe with gpt-audio. Raises ProviderFailure (definite) on error."""
+    from .provider import mp3_duration
+    from .voice_profiler import VoiceAIError, backup_voice, perform_line
+
+    profile = None
+    if recipe["character_id"] not in CAST:
+        with store.connection() as db:
+            row = db.execute(
+                "SELECT profile FROM voice_versions WHERE id=?", (recipe["character_id"],)
+            ).fetchone()
+        profile = json.loads(row["profile"]) if row else None
+    direction = "\n".join(filter(None, [
+        f"Character: {profile.get('name')}" if profile else f"Character: {recipe['character_id']}",
+        f"Voice and accent: {profile.get('sound')}" if profile and profile.get("sound") else "",
+        f"Delivery: {profile.get('delivery')}" if profile and profile.get("delivery") else "",
+        f"Director's note: {recipe.get('direction_note')}" if recipe.get("direction_note") else "",
+    ]))
+    try:
+        audio = perform_line(recipe["text"], backup_voice(profile, recipe["character_id"]),
+                             direction, recipe["emotion"])
+        duration = mp3_duration(audio)
+    except VoiceAIError as exc:
+        raise ProviderFailure(f"Backup voice failed: {exc}") from None
+    except ProviderFailure:
+        raise ProviderFailure("Backup voice returned unreadable audio.") from None
+    return audio, duration
+
+
 def run_one(store, provider, ai=None):
     job = store.next_job()
     if not job:
@@ -185,9 +219,28 @@ def run_one(store, provider, ai=None):
                 db.execute(
                     "UPDATE jobs SET recipe=? WHERE id=?", (job["recipe"], job["id"])
                 )
-        reference = store.reference(recipe["character_id"])
-        audio, duration = provider.generate(recipe, reference)
-        take = store.finish(job, audio, duration, auto_review=bool(ai))
+        engine, note = "chatterbox", ""
+        if os.getenv("VOICE_RENDERER", "auto").strip().lower() == "openai":
+            primary = ProviderFailure("Chatterbox is switched off (VOICE_RENDERER=openai).")
+        else:
+            primary = None
+            try:
+                reference = store.reference(recipe["character_id"])
+                audio, duration = provider.generate(recipe, reference)
+            except ProviderFailure as exc:
+                primary = exc
+        if primary is not None:
+            # Fall back only when Chatterbox definitely produced nothing; an
+            # uncertain dispatch may have been generated and billed already.
+            if primary.uncertain or not backup_available():
+                raise primary
+            try:
+                audio, duration = render_backup(store, recipe)
+            except ProviderFailure as backup_exc:
+                raise ProviderFailure(f"Chatterbox: {primary} {backup_exc}"[:500]) from None
+            engine = "openai"
+            note = f"Rendered with the OpenAI backup voice. Chatterbox: {primary}"[:500]
+        take = store.finish(job, audio, duration, auto_review=bool(ai), engine=engine, message=note)
     except Exception as exc:  # noqa: BLE001 -- the worker boundary must preserve unknown dispatch outcomes.
         uncertain = not isinstance(exc, ProviderFailure) or exc.uncertain
         message = (

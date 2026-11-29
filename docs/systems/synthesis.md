@@ -35,3 +35,18 @@ The supplied PDF specifies the deployed endpoint and the HTTP proxy-token contra
 ## Correction workflow update
 
 The [implemented correction workflow](../corrections.md) covers note compilation, automated take review, timestamped human issues, editable suggestions and final approval. It supersedes the initial manual-only milestone above.
+
+## Backup renderer (OpenAI gpt-audio)
+
+When Chatterbox *definitely* produced nothing (quota used, credentials missing,
+request rejected), the worker renders the line with `gpt-audio-1.5` instead and
+records `takes.engine = 'openai'`; the editor labels such takes
+"OpenAI backup voice" and the job message keeps the Chatterbox reason.
+An *uncertain* dispatch (timeout, 5xx mid-render) never falls back, because
+Chatterbox may already have generated and billed it.
+
+Voice mapping: characters with an AI-generated voice keep their `openai_voice`;
+studio cast maps Theo → verse, Mara → sage, Ben → onyx. Settings:
+`VOICE_BACKUP=0` disables the fallback; `VOICE_RENDERER=openai` skips Chatterbox.
+The backup is not a voice clone: uploaded or shaped references are matched by
+description, not cloned.

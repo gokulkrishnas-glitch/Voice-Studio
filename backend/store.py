@@ -128,6 +128,7 @@ class Store:
                 ("lines", "music_track", "TEXT DEFAULT ''"),
                 ("takes", "composite_media", "TEXT DEFAULT ''"),
                 ("reviews", "words", "TEXT DEFAULT '[]'"),
+                ("takes", "engine", "TEXT DEFAULT ''"),
                 ("custom_sounds", "description", "TEXT NOT NULL DEFAULT ''"),
                 ("custom_sounds", "project", "TEXT NOT NULL DEFAULT ''"),
                 ("custom_sounds", "duration", "REAL NOT NULL DEFAULT 0"),
@@ -239,7 +240,7 @@ class Store:
                         FROM scenes LEFT JOIN scene_projects sp ON sp.scene=scenes.id
                         LEFT JOIN projects p ON p.id=sp.project ORDER BY scenes.rowid""", (SAMPLE_MOVIE,)),
                     ("lines", "SELECT * FROM lines WHERE scene IS NOT NULL ORDER BY sort_order ASC, rowid ASC", ()),
-                    ("takes", "SELECT id,line,revision,source,duration,note,voice,emotion,composite_media FROM takes ORDER BY rowid", ()),
+                    ("takes", "SELECT id,line,revision,source,duration,note,voice,emotion,composite_media,engine FROM takes ORDER BY rowid", ()),
                     ("jobs", "SELECT id,line,state,message,take FROM jobs ORDER BY rowid", ()),
                 ]
             }
@@ -693,7 +694,7 @@ class Store:
                 db.execute("UPDATE jobs SET state='running' WHERE id=?", (row["id"],))
             return dict(row) if row else None
 
-    def finish(self, job, audio, duration, auto_review=False):
+    def finish(self, job, audio, duration, auto_review=False, engine="chatterbox", message=""):
         take = identifier()
         filename = take + ".mp3"
         file = self.root / "media" / filename
@@ -703,8 +704,8 @@ class Store:
         recipe = json.loads(job["recipe"])
         with self.connection(True) as db:
             db.execute(
-                """INSERT INTO takes(id,line,revision,source,media,duration,note,voice,emotion,composite_media)
-                   VALUES(?,?,?,'generated',?,?,?,?,?,'')""",
+                """INSERT INTO takes(id,line,revision,source,media,duration,note,voice,emotion,composite_media,engine)
+                   VALUES(?,?,?,'generated',?,?,?,?,?,'',?)""",
                 (
                     take,
                     job["line"],
@@ -714,6 +715,7 @@ class Store:
                     recipe["direction_note"],
                     recipe["character_id"],
                     recipe["emotion"],
+                    engine,
                 ),
             )
             if auto_review:
@@ -721,7 +723,7 @@ class Store:
                     "INSERT INTO reviews(take,status) VALUES(?,'pending')", (take,)
                 )
             db.execute(
-                "UPDATE jobs SET state='complete',take=? WHERE id=?", (take, job["id"])
+                "UPDATE jobs SET state='complete',take=?,message=? WHERE id=?", (take, message, job["id"])
             )
 
         return take
