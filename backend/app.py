@@ -20,6 +20,7 @@ from .characters import VoiceProfile, save_version, select_version, set_archived
 from .correction import OpenAIReview, review
 from .provider import PRESETS, REFERENCE_LIMIT, ProviderFailure, VoiceDirector
 from .mailer import Mailer
+from .mixdown import MixOptions
 from .soundscapes import COMPOSITE_LEAD_IN
 from .store import SAMPLE_MOVIE, ROOT, Problem, Store
 from .voice_profiler import ai_predict_voice
@@ -75,6 +76,25 @@ class SceneAmbience(BaseModel):
     volume: float = Field(ge=0.0, le=1.0, default=0.25)
     name: str = ""
     custom: str = ""
+
+
+class ExportOptions(BaseModel):
+    ambience: bool = True
+    foley: bool = True
+    music: bool = True
+    line_gap: float = Field(default=0.45, ge=0, le=5, allow_inf_nan=False)
+    scene_gap: float = Field(default=2.0, ge=0, le=15, allow_inf_nan=False)
+    normalize: bool = True
+
+
+class ExportRequest(BaseModel):
+    project: str = Field(min_length=1, max_length=64)
+    scenes: list[str] = Field(min_length=1, max_length=200)
+    format: str = Field(default="wav", pattern="^(wav|mp3)$")
+    bitrate: int = 192
+    approved_only: bool = False
+    title: str = Field(default="", max_length=120)
+    options: ExportOptions = Field(default_factory=ExportOptions)
 
 
 class Approval(BaseModel):
@@ -328,9 +348,10 @@ def build_app(directory=None, provider=None, live=None):
                     return JSONResponse(
                         {"detail": "Project collaborators cannot change the owner’s reusable libraries."}, 403
                     )
-                match = re.match(r"^/api/(scenes|lines|takes)/([^/]+)", path)
+                match = re.match(r"^/api/(scenes|lines|takes|exports)/([^/]+)", path)
                 if match:
-                    resource = {"scenes": "scene", "lines": "line", "takes": "take"}[match.group(1)]
+                    resource = {"scenes": "scene", "lines": "line", "takes": "take",
+                                "exports": "export"}[match.group(1)]
                     actual = account_store(req).resource_project(resource, match.group(2))
                     if actual and actual != access["project"]:
                         return JSONResponse({"detail": "That item belongs to another project."}, 403)
@@ -590,10 +611,44 @@ def build_app(directory=None, provider=None, live=None):
         return {"composite": filename, "duration": duration}
 
     @app.get("/api/scenes/{scene}/master-audio")
-    def stream_scene_master_audio(req: Request, scene: str):
+    def stream_scene_master_audio(req: Request, scene: str, format: str = "wav"):
         store = account_store(req)
-        path = store.scene_master_media(scene)
-        return FileResponse(path, media_type="audio/wav", filename=f"scene_{scene}_master.wav")
+        path = store.scene_master_media(scene, format)
+        return FileResponse(
+            path,
+            media_type="audio/mpeg" if format == "mp3" else "audio/wav",
+            filename=f"scene_{scene}_master.{format}",
+        )
+
+    @app.post("/api/exports", status_code=201)
+    def create_export(req: Request, data: ExportRequest):
+        require_project(req, data.project)
+        opts = data.options
+        return account_store(req).create_export(
+            data.project,
+            data.scenes,
+            fmt=data.format,
+            bitrate=data.bitrate,
+            opts=MixOptions(
+                ambience=opts.ambience, foley=opts.foley, music=opts.music,
+                line_gap=opts.line_gap, scene_gap=opts.scene_gap, normalize=opts.normalize,
+            ),
+            approved_only=data.approved_only,
+            title=data.title,
+        )
+
+    @app.get("/api/exports/{export}/audio")
+    def export_audio(req: Request, export: str, download: int = 0):
+        path, media_type, name = account_store(req).export_file(export)
+        return FileResponse(
+            path, media_type=media_type, filename=name,
+            content_disposition_type="attachment" if download else "inline",
+        )
+
+    @app.delete("/api/exports/{export}")
+    def delete_export(req: Request, export: str):
+        account_store(req).delete_export(export)
+        return {"deleted": True}
 
     @app.get("/api/music/{preset}/audio")
     def stream_music_preset(req: Request, preset: str, custom: str = ""):

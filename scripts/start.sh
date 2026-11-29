@@ -15,7 +15,7 @@ if [[ -n "$existing_pid" ]]; then
   exit 0
 fi
 if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
-if ! .venv/bin/python -c 'import fastapi, uvicorn, mutagen, miniaudio, python_multipart' >/dev/null 2>&1; then
+if ! .venv/bin/python -c 'import fastapi, uvicorn, mutagen, miniaudio, python_multipart, numpy, lameenc' >/dev/null 2>&1; then
   .venv/bin/python -m pip install -r backend/requirements.txt
 fi
 if [[ ! -d frontend/node_modules ]]; then (cd frontend && npm ci); fi

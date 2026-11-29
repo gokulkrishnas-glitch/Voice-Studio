@@ -171,6 +171,42 @@ export interface Job {
   message: string;
   take: string | null;
 }
+export interface ExportCue {
+  scene: string;
+  scene_title: string;
+  line: string;
+  kind: "dialogue" | "music";
+  speaker: string;
+  text: string;
+  take: string | null;
+  source: "approved" | "latest" | "chosen" | "score" | string;
+  start: number;
+  end: number;
+}
+export interface ExportRecord {
+  id: string;
+  project: string;
+  title: string;
+  scenes: string[];
+  format: "wav" | "mp3";
+  options: {
+    ambience: boolean;
+    foley: boolean;
+    music: boolean;
+    line_gap: number;
+    scene_gap: number;
+    normalize: boolean;
+    approved_only: boolean;
+    bitrate: number | null;
+  };
+  duration: number;
+  size: number;
+  created_at: number;
+  cues: ExportCue[];
+  sections: { scene: string; title: string; start: number; end: number }[];
+  skipped: { scene: string; line: string | null; speaker: string; reason: string }[];
+  audio_url: string;
+}
 export interface Studio {
   projects: Project[];
   versions: VoiceVersion[];
@@ -186,6 +222,7 @@ export interface Studio {
   sounds?: SoundAsset[];
   generation_enabled: boolean;
   ai_enabled: boolean;
+  exports?: ExportRecord[];
   /** Seconds of lead-in before dialogue in a per-line master composite. */
   composite_lead_in?: number;
   collaboration?: {

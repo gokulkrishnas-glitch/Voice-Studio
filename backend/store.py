@@ -2,7 +2,9 @@ import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
+import time
 import uuid
 import wave
 from contextlib import contextmanager
@@ -12,13 +14,24 @@ from mutagen import File as MutagenFile
 
 from .emotion_director import compile_chatterbox_direction
 from .provider import PRESETS, mp3_duration
+from .mixdown import (
+    SR,
+    Decoder,
+    MixError,
+    MixOptions,
+    encode_mp3,
+    encode_wav,
+    finish,
+    fingerprint,
+    render_program,
+    render_scene,
+)
 from .soundscapes import (
+    COMPOSITE_LEAD_IN,
     FOLEY_PRESETS,
     MUSIC_PRESETS,
     SOUNDSCAPE_PRESETS,
     ensure_sound_assets,
-    mix_entire_scene,
-    mix_master_scene,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +61,7 @@ class Store:
         (self.root / "media").mkdir(exist_ok=True)
         (self.root / "images").mkdir(exist_ok=True)
         (self.root / "sounds").mkdir(exist_ok=True)
+        (self.root / "exports").mkdir(exist_ok=True)
         ensure_sound_assets(ROOT)
         self.path = self.root / "studio.sqlite3"
         with self.connection() as db:
@@ -80,6 +94,14 @@ class Store:
                     category TEXT NOT NULL, filename TEXT NOT NULL, created_at REAL NOT NULL,
                     description TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
                     duration REAL NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS exports(
+                    id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects,
+                    title TEXT NOT NULL, scenes TEXT NOT NULL, format TEXT NOT NULL,
+                    options TEXT NOT NULL, filename TEXT NOT NULL, duration REAL NOT NULL,
+                    size INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+                    cues TEXT NOT NULL DEFAULT '[]', sections TEXT NOT NULL DEFAULT '[]',
+                    skipped TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS exports_project ON exports(project, created_at);
             """)
             for tbl, col, defn in [
                 ("scenes", "ambience", "TEXT DEFAULT ''"),
@@ -219,6 +241,10 @@ class Store:
                     ("jobs", "SELECT id,line,state,message,take FROM jobs ORDER BY rowid", ()),
                 ]
             }
+            state["exports"] = [
+                self._export_record(row)
+                for row in db.execute("SELECT * FROM exports ORDER BY created_at DESC")
+            ]
             state["versions"] = [
                 {"id": row["id"], "character": row["character"], "version": row["version"],
                  "active": bool(row["active"]), "archived": bool(row["archived"]), **json.loads(row["profile"])}
@@ -297,6 +323,7 @@ class Store:
             "jobs": [job for job in state["jobs"] if job["line"] in line_ids],
             "reviews": [row for row in state["reviews"] if row["take"] in take_ids],
             "markers": [row for row in state["markers"] if row["take"] in take_ids],
+            "exports": [row for row in state["exports"] if row["project"] == project_id],
             "versions": [
                 version for version in state["versions"]
                 if not version.get("movie") or version.get("movie", "").casefold() == project["title"].casefold()
@@ -322,6 +349,7 @@ class Store:
             "take": ("""SELECT sp.project FROM takes t JOIN lines l ON l.id=t.line
                 JOIN scene_projects sp ON sp.scene=l.scene WHERE t.id=?""",),
             "sound": ("SELECT NULLIF(project,'') AS project FROM custom_sounds WHERE id=?",),
+            "export": ("SELECT project FROM exports WHERE id=?",),
         }
         if resource not in queries:
             raise Problem(500, "Unknown project resource.")
@@ -723,90 +751,167 @@ class Store:
         ensure_sound_assets(ROOT)
         return preset_file
 
-    def render_master_composite(self, line_id: str, take_id: str | None = None) -> tuple[str, float]:
+    # ---- Mix plans -------------------------------------------------------
+    @staticmethod
+    def _parse(raw, default):
+        if not raw:
+            return default
+        if not isinstance(raw, str):
+            return raw
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return default
+
+    def _bed(self, raw):
+        data = self._parse(raw, None)
+        if not isinstance(data, dict) or not data.get("type"):
+            return None
+        path = self.resolve_soundscape_path(str(data["type"]), str(data.get("custom", "")))
+        if not path.is_file():
+            return None
+        try:
+            volume = min(1.0, max(0.0, float(data.get("volume", 0.25))))
+        except (TypeError, ValueError):
+            volume = 0.25
+        return {"path": str(path), "volume": volume, "name": data.get("name") or data["type"]}
+
+    def _foley(self, raw):
+        cues = []
+        for cue in self._parse(raw, []) or []:
+            if not isinstance(cue, dict):
+                continue
+            path = self.resolve_foley_path(str(cue.get("sfx", "")), str(cue.get("custom", "")))
+            if not path.is_file():
+                continue
+            try:
+                cues.append({
+                    "path": str(path),
+                    "position": cue.get("position", "middle"),
+                    "offset": float(cue.get("offset", 0.0)),
+                    "volume": float(cue.get("volume", 0.8)),
+                    "label": str(cue.get("label", "")),
+                })
+            except (TypeError, ValueError):
+                continue
+        return cues
+
+    def _line_item(self, db, line, approved_only=False, take_id=None):
+        """Resolve the audio for one sequence line. Returns (item, skip_reason)."""
+        kind = "music" if line["line_type"] == "music" else "dialogue"
+        source = "chosen"
+        if not take_id:
+            take_id, source = line["approved"], "approved"
+        if not take_id and not approved_only:
+            latest = db.execute(
+                "SELECT id FROM takes WHERE line=? ORDER BY rowid DESC LIMIT 1", (line["id"],)
+            ).fetchone()
+            take_id, source = (latest["id"], "latest") if latest else (None, "")
+        path = None
+        if take_id:
+            try:
+                path = self.media(take_id)
+            except Problem:
+                return None, "recording file is missing"
+        elif kind == "music" and line["music_track"]:
+            candidate = self.resolve_music_path(line["music_track"])
+            if candidate.is_file():
+                path, source = candidate, "score"
+        if not path:
+            return None, ("not approved" if approved_only and kind == "dialogue" else "no recording yet")
+        return {
+            "line": line["id"], "kind": kind, "speaker": line["speaker"],
+            "text": line["text"], "take": take_id, "source": source,
+            "path": str(path), "ambience": self._bed(line["ambience"]),
+            "foley": self._foley(line["foley"]),
+        }, ""
+
+    def scene_plan(self, scene_id, approved_only=False):
         with self.connection() as db:
-            line_row = db.execute("SELECT * FROM lines WHERE id=?", (line_id,)).fetchone()
-            if not line_row:
+            scene = db.execute("SELECT * FROM scenes WHERE id=?", (scene_id,)).fetchone()
+            if not scene:
+                raise Problem(404, "Scene not found.")
+            lines = db.execute(
+                "SELECT * FROM lines WHERE scene=? ORDER BY sort_order ASC, rowid ASC", (scene_id,)
+            ).fetchall()
+            items, skipped = [], []
+            for line in lines:
+                item, reason = self._line_item(db, line, approved_only)
+                if item:
+                    items.append(item)
+                else:
+                    skipped.append({"scene": scene_id, "line": line["id"],
+                                    "speaker": line["speaker"], "reason": reason})
+        return {"scene": scene_id, "title": scene["title"],
+                "ambience": self._bed(scene["ambience"]), "items": items, "skipped": skipped}
+
+    @staticmethod
+    def _renderable(plan, opts):
+        return [p for p in plan["items"] if opts.music or p["kind"] != "music"]
+
+    def _write_media(self, name, data):
+        path = self.root / "media" / name
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_bytes(data)
+        os.replace(temp, path)
+        return path
+
+    def _prune(self, folder, prefix, keep):
+        for old in folder.glob(prefix + "*"):
+            if old.name not in keep:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+
+    # ---- Per-line composite (dialogue + bed + foley) ----------------------
+    def _composite_plan(self, line_id, take_id):
+        with self.connection() as db:
+            line = db.execute("SELECT * FROM lines WHERE id=?", (line_id,)).fetchone()
+            if not line:
                 raise Problem(404, "Line not found.")
             if not take_id:
-                take_id = line_row["approved"]
+                take_id = line["approved"] or (db.execute(
+                    "SELECT id FROM takes WHERE line=? ORDER BY rowid DESC LIMIT 1", (line_id,)
+                ).fetchone() or {"id": None})["id"]
                 if not take_id:
-                    last_take = db.execute("SELECT id FROM takes WHERE line=? ORDER BY rowid DESC LIMIT 1", (line_id,)).fetchone()
-                    if not last_take:
-                        raise Problem(404, "No take available to render composite.")
-                    take_id = last_take["id"]
-            take_row = db.execute("SELECT * FROM takes WHERE id=?", (take_id,)).fetchone()
-            if not take_row:
+                    raise Problem(404, "No take available to render composite.")
+            if not db.execute("SELECT 1 FROM takes WHERE id=? AND line=?", (take_id, line_id)).fetchone():
                 raise Problem(404, "Take not found.")
-            scene_row = db.execute("SELECT * FROM scenes WHERE id=?", (line_row["scene"],)).fetchone()
+            scene = db.execute("SELECT ambience FROM scenes WHERE id=?", (line["scene"],)).fetchone()
+            item, reason = self._line_item(db, line, take_id=take_id)
+        if not item:
+            raise Problem(404, "Recording unavailable.")
+        opts = MixOptions(lead_in=COMPOSITE_LEAD_IN, lead_out=0.8, line_gap=0, normalize=False)
+        plan = {"scene": line["scene"], "title": "", "items": [item],
+                "ambience": self._bed(scene["ambience"]) if scene else None}
+        return take_id, plan, opts
 
-        dialogue_path = self.media(take_id)
-
-        # Ambience: check line override then scene setting
-        ambience_data = None
-        if line_row["ambience"]:
-            try:
-                ambience_data = json.loads(line_row["ambience"]) if isinstance(line_row["ambience"], str) else line_row["ambience"]
-            except Exception:
-                pass
-        if not ambience_data and scene_row and scene_row["ambience"]:
-            try:
-                ambience_data = json.loads(scene_row["ambience"]) if isinstance(scene_row["ambience"], str) else scene_row["ambience"]
-            except Exception:
-                pass
-
-        amb_path = None
-        amb_vol = 0.25
-        if ambience_data and isinstance(ambience_data, dict):
-            amb_type = ambience_data.get("type", "beach")
-            amb_vol = float(ambience_data.get("volume", 0.25))
-            amb_path = self.resolve_soundscape_path(amb_type, ambience_data.get("custom", ""))
-
-        foley_cues = []
-        if line_row["foley"]:
-            try:
-                raw_cues = json.loads(line_row["foley"]) if isinstance(line_row["foley"], str) else line_row["foley"]
-                for cue in raw_cues:
-                    cue_sfx = cue.get("sfx", "")
-                    cue_path = self.resolve_foley_path(cue_sfx, cue.get("custom", ""))
-                    if cue_path and cue_path.is_file():
-                        foley_cues.append({
-                            "path": str(cue_path),
-                            "position": cue.get("position", "middle"),
-                            "offset": float(cue.get("offset", 0.0)),
-                            "volume": float(cue.get("volume", 0.8)),
-                        })
-            except Exception:
-                pass
-
-        wav_bytes, duration = mix_master_scene(
-            dialogue_path=dialogue_path,
-            ambience_path=amb_path,
-            ambience_volume=amb_vol,
-            foley_cues=foley_cues,
-        )
-
-        comp_filename = f"composite_{take_id}.wav"
-        comp_file = self.root / "media" / comp_filename
-        comp_file.write_bytes(wav_bytes)
-
+    def render_master_composite(self, line_id: str, take_id: str | None = None) -> tuple[str, float]:
+        take_id, plan, opts = self._composite_plan(line_id, take_id)
+        name = f"composite_{take_id}_{fingerprint([plan], opts)[:12]}.wav"
+        try:
+            samples, _ = render_scene(plan, opts, Decoder())
+        except MixError as exc:
+            raise Problem(422, str(exc)) from None
+        samples = finish(samples, normalize=False)
+        self._write_media(name, encode_wav(samples))
+        self._prune(self.root / "media", f"composite_{take_id}", {name})
         with self.connection(True) as db:
-            db.execute("UPDATE takes SET composite_media=? WHERE id=?", (comp_filename, take_id))
-
-        return comp_filename, duration
+            db.execute("UPDATE takes SET composite_media=? WHERE id=?", (name, take_id))
+        return name, len(samples) / SR
 
     def composite_media(self, take_id: str) -> Path:
         with self.connection() as db:
-            row = db.execute("SELECT line,composite_media FROM takes WHERE id=?", (take_id,)).fetchone()
-            if not row:
-                raise Problem(404, "Take not found.")
-        comp_name = row["composite_media"]
-        if comp_name:
-            file = self.root / "media" / comp_name
-            if file.is_file():
-                return file
-        comp_filename, _ = self.render_master_composite(row["line"], take_id)
-        return self.root / "media" / comp_filename
+            row = db.execute("SELECT line FROM takes WHERE id=?", (take_id,)).fetchone()
+        if not row:
+            raise Problem(404, "Take not found.")
+        _, plan, opts = self._composite_plan(row["line"], take_id)
+        file = self.root / "media" / f"composite_{take_id}_{fingerprint([plan], opts)[:12]}.wav"
+        if file.is_file():
+            return file
+        name, _ = self.render_master_composite(row["line"], take_id)
+        return self.root / "media" / name
 
     def add_line(self, scene_id, speaker="", text="", voice="", emotion="neutral", line_type="dialogue", music_track="", seconds=None):
         with self.connection(True) as db:
@@ -929,92 +1034,145 @@ class Store:
         ensure_sound_assets(ROOT)
         return preset_file
 
+    # ---- Scene master ---------------------------------------------------
+    def _scene_master(self, scene_id):
+        plan, opts = self.scene_plan(scene_id), MixOptions()
+        return plan, opts, f"scene_{scene_id}_master_{fingerprint([plan], opts)[:12]}"
+
     def render_scene_master(self, scene_id: str) -> tuple[str, float]:
-        with self.connection() as db:
-            scene_row = db.execute("SELECT * FROM scenes WHERE id=?", (scene_id,)).fetchone()
-            if not scene_row:
-                raise Problem(404, "Scene not found.")
-            lines = [dict(r) for r in db.execute(
-                "SELECT * FROM lines WHERE scene=? ORDER BY sort_order ASC, rowid ASC", (scene_id,)
-            ).fetchall()]
-
-        if not lines:
+        plan, opts, stem = self._scene_master(scene_id)
+        if not plan["items"] and not plan["skipped"]:
             raise Problem(409, "This scene has no dialogue or music cues to render.")
-
-        # Ambience for scene
-        ambience_data = None
-        if scene_row["ambience"]:
-            try:
-                ambience_data = json.loads(scene_row["ambience"]) if isinstance(scene_row["ambience"], str) else scene_row["ambience"]
-            except Exception:
-                pass
-
-        amb_path = None
-        amb_vol = 0.25
-        if ambience_data and isinstance(ambience_data, dict):
-            amb_type = ambience_data.get("type", "beach")
-            amb_vol = float(ambience_data.get("volume", 0.25))
-            amb_path = self.resolve_soundscape_path(amb_type, ambience_data.get("custom", ""))
-
-        elements = []
-        for l in lines:
-            take_id = l["approved"]
-            if not take_id:
-                with self.connection() as db:
-                    t_row = db.execute("SELECT id FROM takes WHERE line=? ORDER BY rowid DESC LIMIT 1", (l["id"],)).fetchone()
-                    take_id = t_row["id"] if t_row else None
-
-            if take_id:
-                try:
-                    audio_path = self.composite_media(take_id)
-                except Exception:
-                    audio_path = self.media(take_id)
-                elements.append({
-                    "id": l["id"],
-                    "type": l.get("line_type", "dialogue"),
-                    "speaker": l["speaker"],
-                    "audio_path": str(audio_path),
-                })
-            elif l.get("line_type") == "music" and l.get("music_track"):
-                m_path = self.resolve_music_path(l["music_track"])
-                if m_path.is_file():
-                    elements.append({
-                        "id": l["id"],
-                        "type": "music",
-                        "speaker": "Musical Score",
-                        "audio_path": str(m_path),
-                    })
-
-        if not elements:
+        if not plan["items"]:
             raise Problem(409, "None of the lines in this scene have a recording. Render at least one take.")
-
-        wav_bytes, duration = mix_entire_scene(
-            elements=elements,
-            ambience_path=amb_path,
-            ambience_volume=amb_vol,
-            pause_between_sec=0.45,
-        )
-
-        filename = f"scene_{scene_id}_master.wav"
-        out_file = self.root / "media" / filename
-        out_file.write_bytes(wav_bytes)
-
+        samples, _, _ = render_program([plan], opts)
+        name = stem + ".wav"
+        self._write_media(name, encode_wav(samples))
+        self._prune(self.root / "media", f"scene_{scene_id}_master", {name})
         with self.connection(True) as db:
-            db.execute("UPDATE scenes SET composite_media=? WHERE id=?", (filename, scene_id))
+            db.execute("UPDATE scenes SET composite_media=? WHERE id=?", (name, scene_id))
+        return name, len(samples) / SR
 
-        return filename, duration
+    def scene_master_media(self, scene_id: str, fmt: str = "wav") -> Path:
+        if fmt not in ("wav", "mp3"):
+            raise Problem(422, "Choose WAV or MP3.")
+        _, _, stem = self._scene_master(scene_id)
+        wav = self.root / "media" / (stem + ".wav")
+        if not wav.is_file():
+            name, _ = self.render_scene_master(scene_id)
+            wav = self.root / "media" / name
+        if fmt == "wav":
+            return wav
+        mp3 = wav.with_suffix(".mp3")
+        if not mp3.is_file():
+            self._write_media(mp3.name, encode_mp3(Decoder().load(wav)))
+        return mp3
 
-    def scene_master_media(self, scene_id: str) -> Path:
+    # ---- Multi-scene exports -----------------------------------------------
+    @staticmethod
+    def _export_record(row):
+        record = dict(row)
+        for key, default in (("scenes", []), ("options", {}), ("cues", []),
+                             ("sections", []), ("skipped", [])):
+            try:
+                record[key] = json.loads(record[key])
+            except (TypeError, ValueError):
+                record[key] = default
+        record.pop("filename", None)
+        record.pop("fingerprint", None)
+        record["audio_url"] = f"/api/exports/{row['id']}/audio"
+        return record
+
+    def create_export(self, project, scene_ids, fmt="wav", bitrate=192, opts=None,
+                      approved_only=False, title=""):
+        opts = (opts or MixOptions()).clean()
+        if fmt not in ("wav", "mp3"):
+            raise Problem(422, "Choose WAV or MP3.")
+        if fmt == "mp3" and bitrate not in (128, 192, 256, 320):
+            raise Problem(422, "Choose an MP3 bitrate of 128, 192, 256 or 320 kbps.")
+        if not scene_ids or len(scene_ids) > 200 or len(set(scene_ids)) != len(scene_ids):
+            raise Problem(422, "Choose between 1 and 200 different scenes.")
         with self.connection() as db:
-            row = db.execute("SELECT composite_media FROM scenes WHERE id=?", (scene_id,)).fetchone()
+            project_row = db.execute("SELECT title FROM projects WHERE id=?", (project,)).fetchone()
+            if not project_row:
+                raise Problem(404, "Project not found.")
+            owned = {r["scene"] for r in db.execute(
+                "SELECT scene FROM scene_projects WHERE project=?", (project,))}
+        if any(s not in owned for s in scene_ids):
+            raise Problem(422, "Every scene must belong to the chosen project.")
+
+        plans, skipped = [], []
+        for sid in scene_ids:
+            plan = self.scene_plan(sid, approved_only)
+            skipped.extend(plan["skipped"])
+            if self._renderable(plan, opts):
+                plans.append(plan)
+            else:
+                skipped.append({"scene": sid, "line": None, "speaker": "",
+                                "reason": f"scene “{plan['title']}” has nothing to render"})
+        if not plans:
+            raise Problem(409, "None of the chosen scenes have audio to export with these options.")
+
+        extra = {"format": fmt, "bitrate": bitrate if fmt == "mp3" else None}
+        digest = fingerprint(plans, opts, extra)
+        with self.connection() as db:
+            same = db.execute(
+                "SELECT * FROM exports WHERE project=? AND fingerprint=?", (project, digest)
+            ).fetchone()
+        if same and (self.root / "exports" / same["filename"]).is_file():
+            return self._export_record(same)
+
+        try:
+            samples, cues, sections = render_program(plans, opts)
+        except MixError as exc:
+            raise Problem(422, str(exc)) from None
+        data = encode_mp3(samples, bitrate) if fmt == "mp3" else encode_wav(samples)
+        eid = identifier()
+        filename = f"{eid}.{fmt}"
+        target = self.root / "exports" / filename
+        temp = target.with_name(filename + ".tmp")
+        temp.write_bytes(data)
+        os.replace(temp, target)
+        default_title = (
+            sections[0]["title"] if len(sections) == 1
+            else f"{project_row['title']} · {len(sections)} scenes"
+        )
+        title = " ".join((title or "").split())[:120] or default_title
+        options = {**opts.__dict__, "approved_only": approved_only, "bitrate": extra["bitrate"]}
+        with self.connection(True) as db:
+            db.execute(
+                """INSERT INTO exports(id,project,title,scenes,format,options,filename,duration,
+                   size,fingerprint,cues,sections,skipped,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (eid, project, title, json.dumps([p["scene"] for p in plans]), fmt,
+                 json.dumps(options), filename, len(samples) / SR, len(data), digest,
+                 json.dumps(cues), json.dumps(sections), json.dumps(skipped), time.time()),
+            )
+            row = db.execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone()
+        return self._export_record(row)
+
+    def export_file(self, export_id):
+        with self.connection() as db:
+            row = db.execute("SELECT title,format,filename FROM exports WHERE id=?", (export_id,)).fetchone()
+        if not row:
+            raise Problem(404, "Export not found.")
+        path = self.root / "exports" / row["filename"]
+        if not path.is_file():
+            raise Problem(410, "This export file is gone. Render it again.")
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", row["title"]).strip("_")[:80] or "export"
+        media = "audio/mpeg" if row["format"] == "mp3" else "audio/wav"
+        return path, media, f"{slug}.{row['format']}"
+
+    def delete_export(self, export_id):
+        with self.connection(True) as db:
+            row = db.execute("SELECT filename FROM exports WHERE id=?", (export_id,)).fetchone()
             if not row:
-                raise Problem(404, "Scene not found.")
-        if row["composite_media"]:
-            f = self.root / "media" / row["composite_media"]
-            if f.is_file():
-                return f
-        filename, _ = self.render_scene_master(scene_id)
-        return self.root / "media" / filename
+                raise Problem(404, "Export not found.")
+            db.execute("DELETE FROM exports WHERE id=?", (export_id,))
+        try:
+            (self.root / "exports" / row["filename"]).unlink()
+        except OSError:
+            pass
 
     def custom_sound_path(self, sound_id: str, kind: str | None = None) -> Path | None:
         with self.connection() as db:
@@ -1058,7 +1216,6 @@ class Store:
         sid = identifier()
         filename = f"{sid}.{extension}"
         path = self.root / "sounds" / filename
-        import time
         with self.connection(True) as db:
             if project and not db.execute(
                 "SELECT 1 FROM projects WHERE id=?", (project,)

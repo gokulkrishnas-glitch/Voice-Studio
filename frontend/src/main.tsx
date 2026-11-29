@@ -18,6 +18,7 @@ import {
   setProjectContext,
 } from "./model";
 import { Player, type PinFocus, type WordTiming } from "./Player";
+import { ExportStudio } from "./Export";
 import { Auth, BrandMark } from "./Auth";
 import { Characters, castOptions, voiceLabel } from "./Characters";
 import { SoundLibrary } from "./Sounds";
@@ -1527,7 +1528,18 @@ function SceneMasterAudioBar({
             className="master-download-btn"
             title="Download master WAV"
           >
-            📥 Download Master (.wav)
+            📥 WAV
+          </a>
+          <a
+            href={mediaUrl(`/api/scenes/${scene.id}/master-audio?format=mp3`)}
+            download={`${scene.title.replace(/\s+/g, "_")}_master.mp3`}
+            className="master-download-btn"
+            title="Download master MP3"
+          >
+            📥 MP3
+          </a>
+          <a href="#export" className="master-download-btn" title="Merge several scenes and choose export options">
+            Export options…
           </a>
         </div>
       </div>
@@ -1563,10 +1575,12 @@ function SceneMasterAudioBar({
 function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<void> }) {
   const [library, setLibrary] = useState(location.hash === "#characters");
   const [soundLibrary, setSoundLibrary] = useState(location.hash === "#sounds");
+  const [exportView, setExportView] = useState(location.hash === "#export");
   useEffect(() => {
     const navigate = () => {
       setLibrary(location.hash === "#characters");
       setSoundLibrary(location.hash === "#sounds");
+      setExportView(location.hash === "#export");
     };
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
@@ -1755,6 +1769,13 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
         >
           Sound library
         </a>
+        <a
+          className={"library-link" + (exportView ? " current" : "")}
+          href="#export"
+          aria-current={exportView ? "page" : undefined}
+        >
+          Export audio
+        </a>
         <div className="nav-label">
           <span>Scenes</span>
           {canEdit && <button
@@ -1768,8 +1789,8 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
         <nav>
           {projectScenes.map((s, i) => (
             <button
-              aria-current={!library && !soundLibrary && s.id === scene?.id ? "page" : undefined}
-              className={!library && !soundLibrary && s.id === scene?.id ? "nav-sel" : ""}
+              aria-current={!library && !soundLibrary && !exportView && s.id === scene?.id ? "page" : undefined}
+              className={!library && !soundLibrary && !exportView && s.id === scene?.id ? "nav-sel" : ""}
               key={s.id}
               onClick={() => {
                 location.hash = "studio";
@@ -1805,7 +1826,7 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
                 <strong>{activeProject.title}</strong> <i>/</i>{" "}
               </>
             ) : null}
-            {library ? "Character voices" : soundLibrary ? "Sound library" : scene ? scene.title : "Scene direction"}
+            {library ? "Character voices" : soundLibrary ? "Sound library" : exportView ? "Export audio" : scene ? scene.title : "Scene direction"}
           </span>
           <div className="header-actions">
             {canEdit && <button onClick={() => setForm(true)}>＋ Add scene</button>}
@@ -1842,6 +1863,21 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
             readOnly={!canEdit}
             canManageLibrary={ownsActiveProject}
           />
+        ) : exportView ? (
+          activeProject ? (
+            <ExportStudio
+              key={activeProject.id}
+              studio={studio}
+              projectId={activeProject.id}
+              projectTitle={activeProject.title}
+              scenes={projectScenes}
+              refresh={refresh}
+              report={report}
+              readOnly={!canEdit}
+            />
+          ) : (
+            <div className="workspace"><h1>Export audio</h1><p>Choose a project first.</p></div>
+          )
         ) : !scene ? (
           <div className="workspace empty-workspace">
             <div className="empty-project-card">

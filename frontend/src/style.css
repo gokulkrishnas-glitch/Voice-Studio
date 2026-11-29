@@ -2524,3 +2524,55 @@ dialog label,
   .member-remove { grid-column: 2 / 4; justify-self: start; }
   .invite-form > div { grid-template-columns: 1fr; }
 }
+
+/* Export audio */
+.export-studio { max-width: 1280px; }
+.export-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 20px; align-items: start; }
+.export-card, .export-history { padding: 18px 20px; border: 1px solid #cad8ce; border-radius: 10px; background: #fff; box-shadow: 0 5px 20px #23382b0d; }
+.export-card h3, .export-history h3 { margin: 14px 0 10px; font-size: 14px; }
+.export-card h3:first-child, .export-history h3:first-child { margin-top: 0; }
+.export-card h3 span, .export-history h3 span { color: #6f7d74; font-weight: 500; margin-left: 6px; }
+.export-card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.export-card-head h3 { margin: 0; }
+.export-inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.export-inline-actions button, .export-inline-actions .master-download-btn { padding: 5px 10px; font-size: 12px; border: 1px solid #bdcbc2; border-radius: 6px; background: #fafbf5; color: #2f4238; text-decoration: none; }
+.export-scenes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.export-scenes li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid #dde4de; border-radius: 8px; opacity: 0.62; }
+.export-scenes li.on { opacity: 1; border-color: #9fbcaa; background: #f5faf6; }
+.export-scenes label { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.export-scenes label input { width: auto; margin: 0; }
+.export-scenes em { font-style: normal; color: #7b897f; font-size: 12px; font-variant-numeric: tabular-nums; }
+.export-scenes label span { display: grid; min-width: 0; }
+.export-scenes b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-scenes small { color: #6d7b72; font-size: 12px; }
+.export-move { display: flex; gap: 4px; }
+.export-move button { padding: 3px 7px; font-size: 11px; border: 1px solid #c9d3cc; border-radius: 5px; background: #fff; }
+.export-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; }
+.export-checks label, .export-check-row { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.export-checks input, .export-check-row input { width: auto; margin: 0; }
+.export-check-row { margin: 8px 0; flex-wrap: wrap; }
+.export-check-row small { color: #718078; }
+.export-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0; }
+.export-grid label, .export-card > label:not(.export-check-row) { display: grid; gap: 5px; font-size: 12px; font-weight: 700; color: #35443b; }
+.export-card > label small { font-weight: 400; color: #718078; }
+.export-go { width: 100%; margin-top: 14px; }
+.export-history { margin-top: 20px; }
+.export-item { border-top: 1px solid #e1e7e2; padding: 14px 0 6px; }
+.export-item:first-of-type { border-top: 0; }
+.export-item-head { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.export-item-head > div:first-child { display: grid; gap: 3px; min-width: 0; }
+.export-item-head small { color: #6d7b72; font-size: 12px; }
+.export-item audio { width: 100%; height: 36px; }
+.export-skipped { margin-top: 6px; font-size: 12px; color: #7a5b23; }
+.export-skipped ul { margin: 6px 0 0 18px; padding: 0; }
+.export-timeline { margin-top: 8px; max-height: 340px; overflow: auto; border: 1px solid #e1e7e2; border-radius: 8px; }
+.export-timeline table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.export-timeline th, .export-timeline td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eef2ef; vertical-align: top; }
+.export-timeline th { position: sticky; top: 0; background: #f4f7f4; }
+.export-timeline td:nth-child(-n+2) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.export-timeline tr.unapproved td:last-child { color: #9a6a12; }
+@media (max-width: 900px) {
+  .export-layout { grid-template-columns: 1fr; }
+  .export-grid { grid-template-columns: 1fr; }
+}
+.export-inline-actions .danger-link { width: auto; margin: 0; padding: 5px 10px; border: 1px solid #e2c2bd; border-radius: 6px; background: #fff; color: #a3362a; font-size: 12px; }

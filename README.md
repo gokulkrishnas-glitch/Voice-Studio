@@ -47,7 +47,7 @@ The first run installs everything automatically (takes a minute or two). Then op
 2. **Pinpoint an issue:** drag across the waveform (or use *Mark start* / *Mark end*), type what should change, and click *Save issue*.
 3. **AI review** (needs `OPENAI_API_KEY`): open *Review this take* → *Run AI review*. Each finding shows where it happens in the audio; *Pinpoint & play* jumps straight to it.
 4. Click *Use in retake* to add a note to the direction, save, then *Render one take*.
-5. Approve the best take, then use **Mix Scene Master** to export the whole scene as a WAV file.
+5. Approve the best take. Download one scene from the scene bar (WAV or MP3), or open **Export audio** in the sidebar to merge several scenes, in any order, into one track with a cue sheet.
 
 ## Common problems
 
@@ -71,4 +71,5 @@ Your projects and audio are saved in the `.data/` folder. Delete it to start fre
 
 - [Engineering guide](docs/README.md) and [build map](docs/build-map.md)
 - [Correction & AI review workflow](docs/corrections.md)
+- [Scene masters and multi-scene export](docs/systems/export.md)
 - [Chatterbox provider setup and verification](docs/advanced-setup.md)

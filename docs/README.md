@@ -15,6 +15,7 @@ Start with the [build map](build-map.md). Read a subsystem contract before chang
 | [Project collaboration](systems/collaboration.md) | Invitations, editor/viewer roles, shared-project isolation and deployment |
 | [Synthesis and direction](systems/synthesis.md) | Voice Director on Modal, supported controls and generation limits |
 | [Review and evaluation](systems/review.md) | Transcript checks, listening criteria, human verdicts and benchmarks |
+| [Scene masters and export](systems/export.md) | Scene mixes, multi-scene programmes, WAV/MP3 export, cue sheets |
 | [Data and media](systems/data-media.md) | Persisted entities, audio custody, export and retention |
 | [Jobs and operations](systems/operations.md) | Dispatch, recovery, security boundaries, costs and launch gates |
 

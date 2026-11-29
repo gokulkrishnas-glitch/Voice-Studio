@@ -24,7 +24,7 @@ It addresses four core director requirements:
 - **Procedural Sound Generation**: High-fidelity mathematical and acoustic synthesis producing 24 kHz 16-bit PCM WAV assets without external binary dependencies:
   - Soundscapes: `beach`, `forest`, `rain`, `city`, `room`, `tavern`, `scifi`, `train_journey`.
   - Foley SFX: `gunshot`, `gun_cock`, `door_slam`, `footsteps`, `sword_clash`, `glass_shatter`, `phone_ring`, `thunder`, `punch`, `train_horn`.
-- **Acoustic Compositing Engine (`mix_master_scene`)**:
+- **Acoustic Compositing Engine** (now `backend/mixdown.py`; see [export](export.md)):
   - Multi-track timeline alignment (lead-in, speech window, lead-out).
   - Background sound bed looping with -4.4 dB speech ducking during active dialogue.
   - Timestamp offset positioning of Foley sound cues.
