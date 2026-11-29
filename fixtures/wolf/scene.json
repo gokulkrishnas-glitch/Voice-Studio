@@ -1,0 +1,18 @@
+[
+ {"title":"The first cry","setting":"Hillside pasture · Morning","shots":[
+ ["S01_SH02","Theo","Nothing ever happens up here.","Bored sigh, flat.","bored",4],
+ ["S01_SH04","Theo","Wolf! Wolf! Help!","Fake panic, over-acted, loud.","playful",4],
+ ["S01_SH05","Ben","Hold on, boy, we're coming!","Alarmed, urgent, shouted.","panic",4],
+ ["S01_SH06","Theo","Got you! There's no wolf!","Delighted, cheeky, laughing.","happy",5],
+ ["S01_SH07","Mara","Lies cost us all, Theo. Don't do it again.","Firm, disappointed, quiet.","calm",4]]},
+ {"title":"The second trick","setting":"Village square · Afternoon","shots":[
+ ["S02_SH02","Theo","Wolf! The wolf is here!","Playful, louder than before.","playful",3],
+ ["S02_SH03","Ben","Again? It had better be real this time.","Annoyed, doubtful, breathing hard.","neutral",4],
+ ["S02_SH04","Ben","That's the last time, Theo.","Angry, cold, final.","angry",5]]},
+ {"title":"The real wolf","setting":"Forest edge · Dusk","shots":[
+ ["S03_SH01","Theo","Nothing ever happens up here.","Muttered, bored.","bored",5],
+ ["S03_SH03","Theo","Wolf! Please, this time it's real!","Panicked, desperate, voice cracking.","panic",4],
+ ["S03_SH04","Ben","Not again. Back to work.","Dismissive, tired.","bored",4],
+ ["S03_SH05","Theo","Help! Somebody, help!","Shouting, breathless, breaking.","fear",5],
+ ["S03_SH06","Mara","Nobody believes a liar, even when he tells the truth.","Soft, gentle, sad.","gentle",6]]}
+]

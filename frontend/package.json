@@ -1,0 +1,18 @@
+{
+  "name": "voice-direction-studio",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outdir=dist --entry-names=studio && cp index.html dist/index.html"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.27",
+    "@types/react-dom": "18.3.7",
+    "esbuild": "0.27.3",
+    "typescript": "5.9.3"
+  }
+}
