@@ -101,7 +101,7 @@ class CorrectionTests(unittest.TestCase):
     def test_director_markers_reach_the_review(self):
         with self.store.connection(True) as db:
             db.execute(
-                "INSERT INTO markers(take,start,end,phrase,note) VALUES(?,?,?,?,?)",
+                'INSERT INTO markers(take,start,"end",phrase,note) VALUES(?,?,?,?,?)',
                 (self.take, 0.2, 0.8, "wolf", "Sharper"),
             )
         review(self.store, self.take, self.ai)

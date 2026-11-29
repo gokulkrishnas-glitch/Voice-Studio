@@ -1,7 +1,7 @@
 # Deploying Voice Studio for alpha testing (free)
 
-One Docker container runs everything: the Python API **and** the built React
-frontend, on the same address. (Keeping them together is deliberate: login
+Two containers run everything: the studio (the Python API **and** the built
+React frontend, on the same address) and PostgreSQL for data. (Keeping them together is deliberate: login
 cookies are `SameSite=Strict` and every write is CSRF-checked against the page's
 own origin, so splitting the frontend onto another host would break sign-in.)
 
@@ -65,6 +65,7 @@ Edit `.env` (`nano .env`) and set at least:
 
 | Setting | Value |
 | --- | --- |
+| `POSTGRES_PASSWORD` | A long random string (generate one with `openssl rand -hex 24`). Required. |
 | `STUDIO_PUBLIC_HOSTNAME` | The address people will open, e.g. `voice.example.org` (option A) or `203-0-113-10.sslip.io` (option B: your IP with dashes) |
 | `STUDIO_SECURE_COOKIE` | `1` (the site is HTTPS) |
 | `STUDIO_SIGNUP_DOMAINS` | Your org's email domain(s), e.g. `example.org`. Only these can create accounts. |
@@ -72,8 +73,10 @@ Edit `.env` (`nano .env`) and set at least:
 | `OPENAI_API_KEY` | For AI review (optional) |
 | `VOICE_ENABLE_GENERATION`, `VOICE_CREDENTIALS_FILE` | `1` and `/run/secrets/chatterbox_voice_api.txt`, then copy the credential file into `./secrets/` (optional) |
 
-`STUDIO_HOST`, `STUDIO_PORT`, `STUDIO_DATA_DIR` and `STUDIO_ALLOWED_HOSTS` are
-set by `docker-compose.yml`; you don't need to change them.
+`STUDIO_HOST`, `STUDIO_PORT`, `STUDIO_DATA_DIR`, `STUDIO_ALLOWED_HOSTS` and
+`STUDIO_DATABASE_URL` are set by `docker-compose.yml`; you don't need to change
+them. (Set `STUDIO_DATABASE_URL` only to use a managed database such as Neon
+instead of the bundled one. See [database.md](database.md).)
 
 ## 4A. HTTPS with Cloudflare Tunnel + Access (recommended)
 
@@ -122,7 +125,7 @@ Caddy fetches the certificate on first request (allow up to a minute).
 docker compose ps
 ```
 
-`studio` should be **healthy**. Open `https://<your hostname>`, create the first
+`postgres` and `studio` should both be **healthy**. Open `https://<your hostname>`, create the first
 account and save its recovery code. Problems → `docker compose logs -f studio`.
 
 To reach the app from your laptop without the public URL (admin/debug):
@@ -139,46 +142,70 @@ then open http://127.0.0.1:8765.
 git pull && docker compose --profile tunnel up -d --build
 ```
 
-(Use `--profile caddy` if you chose 4B.) Data lives in the `studio-data`
-Docker volume and survives rebuilds.
+(Use `--profile caddy` if you chose 4B.) Data lives in the `postgres-data` and
+`studio-data` Docker volumes and survives rebuilds. Database migrations run
+automatically when the new version starts.
 
 ## 7. Backups
 
-Make one now (safe while the app is running):
+One command backs up the database (a `pg_dump`) and all audio/images/exports,
+safe while the app is running:
 
 ```bash
-docker compose exec -T studio python scripts/backup.py
+scripts/server_backup.sh
 ```
 
-Archives land in `./backups/` (the newest 14 are kept). Run it nightly with
-`crontab -e`:
+Files land in `./backups/` (`db-*.dump` + `voice-studio-*.tar.gz`; the newest
+14 of each are kept). Run it nightly with `crontab -e`:
 
 ```
-0 3 * * * cd $HOME/Voice-Studio && docker compose exec -T studio python scripts/backup.py >> backups/cron.log 2>&1
+0 3 * * * $HOME/Voice-Studio/scripts/server_backup.sh >> $HOME/Voice-Studio/backups/cron.log 2>&1
 ```
 
 Copy backups off the server regularly, from your laptop:
 
 ```bash
-scp 'ubuntu@<public-ip>:Voice-Studio/backups/*.tar.gz' ./voice-studio-backups/
+scp 'ubuntu@<public-ip>:Voice-Studio/backups/*' ./voice-studio-backups/
 ```
 
-**Restore** (into an empty volume, server stopped):
+**Restore the database** from a dump:
 
 ```bash
-docker compose down && docker volume rm voice-studio_studio-data
+docker compose stop studio && docker compose exec -T postgres pg_restore -U studio -d studio --clean --if-exists < backups/<db-file>.dump && docker compose start studio
+```
+
+**Restore media** (audio, images, exports) into the volume:
+
+```bash
+docker compose run --rm --no-deps --entrypoint sh studio -c 'tar xzf /backups/<archive>.tar.gz -C /data'
+```
+
+## Moving your local data to the server
+
+Your Mac keeps data in SQLite (`.data/`). To bring it to the server's PostgreSQL:
+
+1. On your Mac, stop the studio and make an archive:
+   `.venv/bin/python scripts/backup.py` (creates `backups/voice-studio-*.tar.gz`).
+2. Copy it to the server's `Voice-Studio/backups/` folder with `scp`.
+3. On the server, **before anyone signs up there**, stop the studio (PostgreSQL
+   keeps running), unpack the archive into the data volume and copy the
+   database contents into PostgreSQL:
+
+```bash
+docker compose stop studio
 ```
 
 ```bash
 docker compose run --rm --no-deps --entrypoint sh studio -c 'tar xzf /backups/<archive>.tar.gz -C /data'
 ```
 
-Then start again with step 4's command. The volume name prefix is the folder
-name (`docker volume ls` shows it).
+```bash
+docker compose run --rm studio python scripts/migrate_to_postgres.py --data /data
+```
 
-**Moving your local data to the server:** run `python scripts/backup.py` on
-your Mac, copy the archive into the server's `backups/` folder, and use the
-restore steps.
+4. `docker compose start studio`. Accounts, passwords and sessions carry over.
+
+The migration checks row counts per workspace, and you can safely run it again.
 
 ## Troubleshooting
 
@@ -193,7 +220,8 @@ restore steps.
 
 ## Operational limits (alpha)
 
-- One application process per data directory (SQLite + single render worker).
-  Don't scale to multiple replicas; move to PostgreSQL + object storage first.
-- Media is on the server's disk inside the Docker volume. Back it up.
+- One studio container: it runs the render worker and keeps media on its volume.
+  Running several replicas needs object storage for media first (see
+  [database.md](database.md#next-steps-not-needed-for-alpha)).
+- Media is on the server's disk inside the Docker volume. Back it up (step 7).
 - M4A uploads decode only on macOS (Apple's converter); use WAV/MP3/OGG on Linux.

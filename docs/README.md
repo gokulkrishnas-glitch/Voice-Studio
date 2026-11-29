@@ -22,7 +22,7 @@ Start with the [build map](build-map.md). Read a subsystem contract before chang
 ## Decisions
 
 - Use the supplied deployed Chatterbox service through a backend adapter. Keep the self-hosted GPU option behind that same boundary. The deployed service owns its generation allowance.
-- Start with React, TypeScript and a Python HTTP application. Account-scoped SQLite databases and private local media support authenticated local development. The production target is FastAPI, PostgreSQL, object storage and isolated workers.
+- Start with React, TypeScript and a Python HTTP application. SQLite serves local development; production uses PostgreSQL with one shared schema, workspace keys and row-level security ([database.md](database.md)). Object storage and isolated workers are the next scaling steps.
 - Preserve approved source text and past recordings. A direction edits performance intent. Promotion selects a particular take. Rendering by itself never grants approval.
 - Ship the supplied story as a playable fixture. Mark imported audio with its origin. Count only an actual successful provider response as a generated take.
 - Treat high-fidelity cloning, cross-language control and precise phrase repair as measured capabilities. Page 11 of the architecture contains proposed pilot thresholds.

@@ -12,6 +12,8 @@ from pathlib import Path
 
 from mutagen import File as MutagenFile
 
+from .db import open_database
+
 from .emotion_director import compile_chatterbox_direction
 from .provider import PRESETS, mp3_duration
 from .mixdown import (
@@ -64,6 +66,17 @@ class Store:
         (self.root / "exports").mkdir(exist_ok=True)
         ensure_sound_assets(ROOT)
         self.path = self.root / "studio.sqlite3"
+        self.db = open_database(self.root, "studio.sqlite3", tenant=True)
+        if self.db.dialect == "sqlite":
+            self._sqlite_schema()
+        with self.connection(True) as db:
+            if not db.execute("SELECT 1 FROM scenes LIMIT 1").fetchone():
+                self.seed(db)
+            self.ensure_projects(db)
+            self._sanitize(db)
+
+    def _sqlite_schema(self):
+        """Local-development schema. PostgreSQL uses backend/migrations/."""
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -124,40 +137,29 @@ class Store:
                     db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {defn}")
                 except sqlite3.OperationalError:
                     pass
-            db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM scenes LIMIT 1").fetchone():
-                self.seed(db)
-            self.ensure_projects(db)
 
-            # Sanitize character JSON lists and speakers if brackets/quotes slipped in
-            try:
-                for row in db.execute("SELECT id, characters FROM scenes WHERE characters IS NOT NULL").fetchall():
-                    if row["characters"] and ("[" in row["characters"] or '"' in row["characters"]):
-                        try:
-                            parsed = json.loads(row["characters"])
-                            if isinstance(parsed, list):
-                                cleaned = [str(c).strip().strip("[]\"'") for c in parsed if str(c).strip()]
-                                db.execute("UPDATE scenes SET characters=? WHERE id=?", (json.dumps(cleaned), row["id"]))
-                        except Exception:
-                            pass
-                for row in db.execute("SELECT id, speaker FROM lines WHERE speaker LIKE '[%' OR speaker LIKE '%]' OR speaker LIKE '%\"%'").fetchall():
-                    clean_spk = row["speaker"].strip().strip("[]\"'")
-                    db.execute("UPDATE lines SET speaker=? WHERE id=?", (clean_spk, row["id"]))
-            except Exception:
-                pass
+    def _sanitize(self, db):
+        """Repair character JSON lists and speakers if brackets/quotes slipped in."""
+        for row in db.execute("SELECT id, characters FROM scenes WHERE characters IS NOT NULL").fetchall():
+            if row["characters"] and ("[" in row["characters"] or '"' in row["characters"]):
+                try:
+                    parsed = json.loads(row["characters"])
+                except ValueError:
+                    continue
+                if isinstance(parsed, list):
+                    cleaned = json.dumps([str(c).strip().strip("[]\"'") for c in parsed if str(c).strip()])
+                    if cleaned != row["characters"]:
+                        db.execute("UPDATE scenes SET characters=? WHERE id=?", (cleaned, row["id"]))
+        for row in db.execute(
+            "SELECT id, speaker FROM lines WHERE speaker LIKE '[%' OR speaker LIKE '%]' OR speaker LIKE '%\"%'"
+        ).fetchall():
+            db.execute("UPDATE lines SET speaker=? WHERE id=?",
+                       (row["speaker"].strip().strip("[]\"'"), row["id"]))
 
     @contextmanager
     def connection(self, write=False):
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        try:
-            with db:
-                if write:
-                    db.execute("BEGIN IMMEDIATE")
-                yield db
-        finally:
-            db.close()
+        with self.db.connection(write) as db:
+            yield db
 
     def seed(self, db):
         default_ambiences = {
@@ -517,7 +519,7 @@ class Store:
                    VALUES(?,?,?,?,?,?)""",
                 (sid, title.strip(), setting.strip() or "Original scene", amb_json, chars_json, ""),
             )
-            db.execute("INSERT INTO scene_movies VALUES(?,?)", (sid, movie))
+            db.execute("INSERT INTO scene_movies(scene,movie) VALUES(?,?)", (sid, movie))
             db.execute(
                 "INSERT INTO scene_projects(scene,project) VALUES(?,?)",
                 (sid, project),
@@ -701,7 +703,8 @@ class Store:
         recipe = json.loads(job["recipe"])
         with self.connection(True) as db:
             db.execute(
-                "INSERT INTO takes VALUES(?,?,?,'generated',?,?,?,?,?,'')",
+                """INSERT INTO takes(id,line,revision,source,media,duration,note,voice,emotion,composite_media)
+                   VALUES(?,?,?,'generated',?,?,?,?,?,'')""",
                 (
                     take,
                     job["line"],

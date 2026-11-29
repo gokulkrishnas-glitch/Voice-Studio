@@ -1,4 +1,3 @@
-import sqlite3
 import tempfile
 import unittest
 
@@ -18,7 +17,7 @@ class AuthTests(unittest.TestCase):
             "Maya Chen", " Maya@Example.COM ", "correct horse studio"
         )
         self.assertTrue(recovery.startswith("VDS-"))
-        with sqlite3.connect(self.auth.path) as db:
+        with self.auth.connection() as db:
             row = db.execute(
                 "SELECT email_norm,password_hash FROM users WHERE id=?", (user["id"],)
             ).fetchone()

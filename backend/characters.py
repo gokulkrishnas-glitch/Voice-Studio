@@ -107,7 +107,7 @@ def save_version(store, profile, audio=None, character=None):
                 last_source = last
         else:
             character = identifier()
-            db.execute("INSERT INTO characters VALUES(?,?)", (character, version_id))
+            db.execute("INSERT INTO characters(id,active) VALUES(?,?)", (character, version_id))
         if upload_type:
             reference = hashlib.sha256(audio).hexdigest() + "." + upload_type
             directory = store.root / "references"
@@ -140,7 +140,7 @@ def save_version(store, profile, audio=None, character=None):
             fields["reference_label"] = f"Studio design · {fields['seed']}"
         version = last["version"] + 1 if last else 1
         db.execute(
-            "INSERT INTO voice_versions VALUES(?,?,?,?,?)",
+            "INSERT INTO voice_versions(id,character,version,profile,reference) VALUES(?,?,?,?,?)",
             (version_id, character, version, json.dumps(fields), reference),
         )
         # Auditions share the durable render queue and review pipeline with scene lines.
@@ -176,7 +176,7 @@ def set_archived(store, character, archived):
             raise Problem(404, "Character not found.")
         if archived:
             db.execute(
-                "INSERT OR IGNORE INTO archived_characters VALUES(?)", (character,)
+                "INSERT OR IGNORE INTO archived_characters(character) VALUES(?)", (character,)
             )
         else:
             db.execute(

@@ -252,7 +252,7 @@ def review(store, tid, ai):
         markers = [
             {"start": m["start"], "end": m["end"], "phrase": m["phrase"], "note": m["note"]}
             for m in db.execute(
-                "SELECT start,end,phrase,note FROM markers WHERE take=? ORDER BY id", (tid,)
+                'SELECT start,"end",phrase,note FROM markers WHERE take=? ORDER BY id', (tid,)
             )
         ]
         db.execute(

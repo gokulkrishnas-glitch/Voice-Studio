@@ -1,11 +1,13 @@
 # Voice Studio deployment. See docs/deployment.md.
 #
-#   docker compose up -d --build                     # studio only (http://127.0.0.1:8765 on the server)
+#   docker compose up -d --build                     # studio + PostgreSQL (http://127.0.0.1:8765 on the server)
 #   docker compose --profile tunnel up -d --build    # + Cloudflare Tunnel (HTTPS, no open ports, needs a domain on Cloudflare)
 #   docker compose --profile caddy up -d --build     # + Caddy (HTTPS on ports 80/443, works with a free sslip.io name)
 #
-# Secrets live in .env (never committed). The Chatterbox credential file, if
-# used, goes in ./secrets/ and is mounted read-only.
+# Secrets live in .env (never committed): at least POSTGRES_PASSWORD. The
+# Chatterbox credential file, if used, goes in ./secrets/ (mounted read-only).
+# To use a managed database instead (Neon, Supabase), set STUDIO_DATABASE_URL
+# in .env; the local postgres service then just sits idle.
 
 services:
   studio:
@@ -23,6 +25,10 @@ services:
       # Public hostname first, then local names used for health checks and
       # SSH-tunnel admin access.
       STUDIO_ALLOWED_HOSTS: ${STUDIO_PUBLIC_HOSTNAME:-localhost},127.0.0.1,localhost,studio
+      STUDIO_DATABASE_URL: ${STUDIO_DATABASE_URL:-postgresql://studio:${POSTGRES_PASSWORD:-}@postgres:5432/studio}
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
       - studio-data:/data
       - ./secrets:/run/secrets:ro
@@ -31,6 +37,22 @@ services:
       # Bound to the server's loopback only. The public reaches the app through
       # the tunnel; administrators can use `ssh -L 8765:127.0.0.1:8765 server`.
       - "127.0.0.1:8765:8765"
+
+  postgres:
+    image: postgres:17.11-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_DB: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (any long random string)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published: only the studio container reaches it.
 
   tunnel:
     image: cloudflare/cloudflared:2026.11.0
@@ -63,5 +85,6 @@ services:
 
 volumes:
   studio-data:
+  postgres-data:
   caddy-data:
   caddy-config:

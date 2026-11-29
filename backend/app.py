@@ -904,7 +904,7 @@ def build_app(directory=None, provider=None, live=None):
                     422, "Choose an interval inside the take and describe the issue."
                 )
             db.execute(
-                "INSERT INTO markers(take,start,end,phrase,note) VALUES(?,?,?,?,?)",
+                'INSERT INTO markers(take,start,"end",phrase,note) VALUES(?,?,?,?,?)',
                 (take, data.start, data.end, data.phrase.strip(), data.note.strip()),
             )
         return {"saved": True}

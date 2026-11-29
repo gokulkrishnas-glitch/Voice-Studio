@@ -63,13 +63,15 @@ Your projects and audio are saved in the `.data/` folder. Delete it to start fre
 
 ## Put it online for your team
 
-One Docker container runs the backend and frontend together. Free setup on Oracle Cloud with HTTPS (Cloudflare Tunnel or Caddy), sign-ups limited to your org's email domain, and nightly backups: **[docs/deployment.md](docs/deployment.md)**.
+One Docker container runs the backend and frontend together, with PostgreSQL alongside ([database design](docs/database.md)). Free setup on Oracle Cloud with HTTPS (Cloudflare Tunnel or Caddy), sign-ups limited to your org's email domain, and nightly backups: **[docs/deployment.md](docs/deployment.md)**.
 
 ## Run the tests
 
 ```sh
 .venv/bin/python -m unittest discover -s tests
 ```
+
+Against PostgreSQL too (needs Docker): `scripts/test_postgres.sh`
 
 ## More detail
 

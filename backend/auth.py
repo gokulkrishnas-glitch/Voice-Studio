@@ -12,6 +12,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .db import open_database
 from .store import Problem
 
 SESSION_COOKIE = "voice_studio_session"
@@ -87,6 +88,9 @@ class AuthStore:
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "users").mkdir(exist_ok=True)
         self.path = self.root / "auth.sqlite3"
+        self.db = open_database(self.root, "auth.sqlite3", tenant=False)
+        if self.db.dialect != "sqlite":
+            return  # PostgreSQL schema comes from backend/migrations/.
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(
@@ -146,18 +150,18 @@ class AuthStore:
                 """
             )
 
+    def _legacy_workspace_exists(self) -> bool:
+        """Is there a pre-accounts project at the data root for the first user?"""
+        if self.db.dialect == "sqlite":
+            return (self.root / "studio.sqlite3").exists()
+        legacy = open_database(self.root, "studio.sqlite3", tenant=True)
+        with legacy.connection() as db:
+            return db.execute("SELECT 1 FROM scenes LIMIT 1").fetchone() is not None
+
     @contextmanager
     def connection(self, write: bool = False):
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        try:
-            with db:
-                if write:
-                    db.execute("BEGIN IMMEDIATE")
-                yield db
-        finally:
-            db.close()
+        with self.db.connection(write) as db:
+            yield db
 
     def register(self, display_name: str, email: str, password: str):
         name = " ".join(display_name.split())
@@ -179,7 +183,7 @@ class AuthStore:
             ).fetchone():
                 raise Problem(409, "An account already uses this email address.")
             first_user = db.execute("SELECT count(*) FROM users").fetchone()[0] == 0
-            has_legacy = (self.root / "studio.sqlite3").exists()
+            has_legacy = self._legacy_workspace_exists()
             workspace = "." if first_user and has_legacy else f"users/{user_id}"
             db.execute(
                 """INSERT INTO users(id,email,email_norm,display_name,password_salt,
@@ -258,7 +262,7 @@ class AuthStore:
         with self.connection(True) as db:
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
             db.execute(
-                "INSERT INTO sessions VALUES(?,?,?,?,?,?)",
+                "INSERT INTO sessions(token_hash,user_id,csrf,created,last_seen,expires) VALUES(?,?,?,?,?,?)",
                 (session_hash(token), user_id, csrf, now, now, now + seconds),
             )
         return token, csrf, seconds, self.user(user_id)
