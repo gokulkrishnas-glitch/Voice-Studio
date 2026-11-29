@@ -115,7 +115,7 @@ class StudioTest(unittest.TestCase):
             for part in mim.iter_parts()
         }
         self.assertEqual(
-            fields["reference"], (FIXTURE / "audio/theo_reference.mp3").read_bytes()
+            fields["reference_audio"], (FIXTURE / "audio/theo_reference.mp3").read_bytes()
         )
         self.assertEqual(fields["emotion"], b"bored")
         self.assertEqual(fields["text"], self.line["text"].encode())
@@ -264,3 +264,29 @@ class ProjectApiTests(unittest.IsolatedAsyncioTestCase):
                 sc = next(s for s in state["scenes"] if s["id"] == res["id"])
                 self.assertEqual(sc["project"], created["id"])
                 self.assertEqual(sc["movie"], "Space Odyssey")
+
+
+class ProviderErrorTests(unittest.TestCase):
+    def _fail(self, code, body):
+        import io as _io
+        import urllib.error
+        from unittest import mock as _mock
+        from backend.provider import ProviderFailure, VoiceDirector
+
+        class Opener:
+            def open(self, req, timeout):
+                raise urllib.error.HTTPError(req.full_url, code, "x", {}, _io.BytesIO(body))
+
+        with _mock.patch.dict("os.environ", {"VOICE_MODAL_KEY": "wk-test", "VOICE_MODAL_SECRET": "ws-test"}):
+            with self.assertRaises(ProviderFailure) as caught:
+                VoiceDirector(Opener()).generate(
+                    {"text": "Hi", "character_id": "Theo", "shot_id": "S1", "line_id": "L1", "emotion": "calm"},
+                    FIXTURE / "audio/theo_reference.mp3")
+        return caught.exception
+
+    def test_provider_details_are_shown(self):
+        quota = self._fail(503, b'{"detail":"The approved generation batch has been used."}')
+        self.assertIn("approved generation batch has been used", str(quota))
+        self.assertFalse(quota.uncertain)  # nothing was generated; safe to retry later
+        form = self._fail(422, b'{"detail":[{"field":"text","message":"Field required"}]}')
+        self.assertIn("text: Field required", str(form))

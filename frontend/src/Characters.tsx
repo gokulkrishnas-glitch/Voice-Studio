@@ -1,5 +1,5 @@
 import React, { FormEvent, useEffect, useRef, useState } from "react";
-import { api, Studio, VoiceDraft, VoiceVersion, VoicePrediction } from "./model";
+import { api, apiBlob, Studio, VoiceDraft, VoiceVersion, VoicePrediction } from "./model";
 import { Player } from "./Player";
 import { shapeReference } from "./voiceDesign";
 import { ReferenceInput } from "./ReferenceInput";
@@ -22,8 +22,27 @@ const blank: VoiceDraft = {
   seed: "Theo",
   pitch: 0,
   color: 0,
+  openai_voice: "marin",
+  reference_script: "",
   audition: "I thought I knew this place. Listen. Can you hear it too?",
 };
+
+/** OpenAI gpt-audio base voices (timbre starting points for AI-generated references). */
+const AI_VOICES: [string, string][] = [
+  ["alloy", "Neutral, balanced"],
+  ["ash", "Clear, assertive, slightly gravelly male"],
+  ["ballad", "Warm, emotive, softly British male"],
+  ["cedar", "Natural, grounded, deep male"],
+  ["coral", "Warm, friendly, upbeat female"],
+  ["echo", "Smooth, conversational male"],
+  ["fable", "Expressive storyteller, theatrical"],
+  ["marin", "Natural, clear, versatile female"],
+  ["nova", "Bright, youthful, energetic female"],
+  ["onyx", "Very deep, resonant male"],
+  ["sage", "Calm, measured, mature female"],
+  ["shimmer", "Soft, gentle, airy female"],
+  ["verse", "Versatile, expressive, youthful male"],
+];
 
 export function voiceLabel(studio: Studio, id: string) {
   const version = studio.versions.find((v) => v.id === id);
@@ -156,18 +175,37 @@ function ProfileForm({
         delivery: res.delivery,
         emotion: res.emotion,
         audition: res.audition,
-        basis: "design",
+        basis: studio.ai_enabled ? "ai" : "design",
         seed: res.seed,
         pitch: res.pitch,
         color: res.color,
+        openai_voice: res.openai_voice || prev.openai_voice,
+        reference_script: res.reference_script || prev.reference_script,
         image: res.image || prev.image,
       }));
       if (res.image_url) {
         setImagePreview(res.image_url);
       }
-      const shaped = await shapeReference(res.seed, res.pitch, res.color);
-      const key = JSON.stringify([res.seed, res.pitch, res.color]);
-      setSample({ file: shaped, key, url: URL.createObjectURL(shaped) });
+      const nextDraft: VoiceDraft = {
+        ...draft, name: draft.name.trim() ? draft.name : res.name, brief: res.brief,
+        sound: res.sound, delivery: res.delivery, emotion: res.emotion, audition: res.audition,
+        openai_voice: res.openai_voice, reference_script: res.reference_script,
+      };
+      let generated = false;
+      if (studio.ai_enabled) {
+        try {
+          await generateVoice(nextDraft);
+          generated = true;
+        } catch (err) {
+          setError(`AI voice generation failed (${(err as Error).message}). Using a shaped studio voice instead; you can retry below.`);
+          set("basis", "design");
+        }
+      }
+      if (!generated) {
+        const shaped = await shapeReference(res.seed, res.pitch, res.color);
+        const key = JSON.stringify([res.seed, res.pitch, res.color]);
+        setSample({ file: shaped, key, url: URL.createObjectURL(shaped) });
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -199,6 +237,31 @@ function ProfileForm({
   }
   const set = <K extends keyof VoiceDraft>(key: K, value: VoiceDraft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }));
+
+  // AI-generated reference voice (basis "ai").
+  const [aiSample, setAiSample] = useState<{ file: File; url: string; key: string } | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const aiKey = (d: VoiceDraft) => JSON.stringify([d.openai_voice, d.reference_script || d.audition]);
+  useEffect(() => () => {
+    if (aiSample) URL.revokeObjectURL(aiSample.url);
+  }, [aiSample]);
+  async function generateVoice(d: VoiceDraft = draft) {
+    setGenerating(true);
+    try {
+      const blob = await apiBlob("/api/characters/reference-voice", {
+        openai_voice: d.openai_voice || "marin",
+        reference_script: (d.reference_script || d.audition).trim(),
+        name: d.name, brief: d.brief, role, look, sound: d.sound,
+        delivery: d.delivery, emotion: d.emotion,
+      });
+      const file = new File([blob], `${(d.name || "character").replace(/\W+/g, "_")}-ai-voice.wav`, { type: "audio/wav" });
+      const next = { file, key: aiKey(d), url: URL.createObjectURL(file) };
+      setAiSample(next);
+      return next.file;
+    } finally {
+      setGenerating(false);
+    }
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -214,7 +277,7 @@ function ProfileForm({
           look,
           parent: startingRevision.current || "",
           based_on: current?.id || "",
-          authorized: draft.basis === "design" || draft.authorized,
+          authorized: draft.basis === "design" || draft.basis === "ai" || draft.authorized,
         }),
       );
       if (imageFile) {
@@ -226,6 +289,9 @@ function ProfileForm({
         form.append("reference", file);
       } else if (draft.basis === "design") {
         form.append("reference", await shapedFile());
+      } else if (draft.basis === "ai") {
+        const ready = aiSample?.key === aiKey(draft) ? aiSample.file : await generateVoice();
+        form.append("reference", ready);
       }
       const path = current
         ? `/api/characters/${current.character}/versions`
@@ -239,7 +305,7 @@ function ProfileForm({
     }
   }
   return (
-    <form className="voice-form" onSubmit={submit}>
+    <form className="voice-form" onSubmit={submit} aria-busy={predicting || generating}>
       <h2>{current ? "Refine " + current.name : "Create a character"}</h2>
 
       <div className="ai-profiler-box">
@@ -347,7 +413,9 @@ function ProfileForm({
             disabled={predicting || (!role.trim() && !personality.trim() && !look.trim() && !imageFile)}
             onClick={predictVoice}
           >
-            {predicting ? "Analyzing role & appearance…" : "✨ Predict & Design Voice"}
+            {predicting
+              ? generating ? "Generating the voice…" : "Designing the voice…"
+              : "✨ Predict & Design Voice"}
           </button>
         </div>
 
@@ -356,8 +424,14 @@ function ProfileForm({
             <div className="prediction-banner-top">
               <span className="vocal-pattern-title">
                 🎙️ {prediction.vocal_pattern}
+                <span className={"design-source " + prediction.source}>
+                  {prediction.source === "ai" ? "AI design" : "Keyword estimate"}
+                </span>
               </span>
               <div className="acoustic-tags">
+                {prediction.source === "ai" && (
+                  <span className="acoustic-tag">AI voice: {prediction.openai_voice}</span>
+                )}
                 <span className="acoustic-tag">Seed: {prediction.seed}</span>
                 <span className="acoustic-tag">
                   Pitch: {prediction.pitch > 0 ? `+${prediction.pitch}` : prediction.pitch} st
@@ -369,7 +443,15 @@ function ProfileForm({
               </div>
             </div>
             <p className="prediction-rationale">{prediction.rationale}</p>
-            {sample?.key === shapeKey && (
+            {prediction.notice && <p className="warning">{prediction.notice}</p>}
+            {generating && <p className="hint">Generating this character's voice…</p>}
+            {draft.basis === "ai" && aiSample?.key === aiKey(draft) && (
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <small style={{ fontWeight: 600, color: "#224738" }}>Character voice:</small>
+                <audio controls autoPlay src={aiSample.url} style={{ height: "30px", flex: 1 }} />
+              </div>
+            )}
+            {draft.basis === "design" && sample?.key === shapeKey && (
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <small style={{ fontWeight: 600, color: "#224738" }}>Conditioning preview:</small>
                 <audio controls src={sample.url} style={{ height: "30px", flex: 1 }} />
@@ -452,6 +534,7 @@ function ProfileForm({
             }}
           >
             {current && <option value="keep">Keep current reference</option>}
+            {studio.ai_enabled && <option value="ai">AI-generated voice (unique)</option>}
             <option value="auto">Match brief to studio cast</option>
             <option value="design">Shape a studio voice</option>
             <option value="upload">My reference recording</option>
@@ -474,7 +557,57 @@ function ProfileForm({
           </select>
         </label>
       </div>
-      {draft.basis === "design" ? (
+      {draft.basis === "ai" ? (
+        <div className="voice-source">
+          <div className="field-pair">
+            <label>
+              AI base voice
+              <select value={draft.openai_voice || "marin"} onChange={(e) => set("openai_voice", e.target.value)}>
+                {AI_VOICES.map(([id, desc]) => (
+                  <option key={id} value={id}>{id} · {desc}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Reference script <small>what the voice says in its ~10 s sample</small>
+              <textarea
+                maxLength={400}
+                value={draft.reference_script || ""}
+                onChange={(e) => set("reference_script", e.target.value)}
+                placeholder="Two or three sentences in the character's own words."
+              />
+            </label>
+          </div>
+          <p className="hint">
+            The AI performs this script in character, using the voice, accent, delivery and emotion above.
+            That recording becomes this character's own reference, which Chatterbox clones for every line.
+          </p>
+          <div className="buttons">
+            <button
+              type="button"
+              disabled={generating || busy || !(draft.reference_script || draft.audition).trim()}
+              onClick={async () => {
+                setError("");
+                try {
+                  await generateVoice();
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
+            >
+              {generating ? "Generating…" : aiSample ? "Regenerate voice" : "Generate voice"}
+            </button>
+          </div>
+          {aiSample && (
+            <>
+              <audio controls src={aiSample.url} aria-label="AI-generated reference voice" />
+              {aiSample.key !== aiKey(draft) && (
+                <p className="hint">You changed the voice or script. Regenerate, or saving will generate it again.</p>
+              )}
+            </>
+          )}
+        </div>
+      ) : draft.basis === "design" ? (
         <div className="voice-source">
           <label>
             Starting recording
@@ -581,7 +714,7 @@ function ProfileForm({
         </p>
       )}
       <div className="buttons">
-        <button className="primary" disabled={busy}>
+        <button className="primary" disabled={busy || generating || predicting}>
           {busy ? "Saving…" : current ? "Save new version" : "Create character"}
         </button>
         <button type="button" disabled={busy} onClick={cancel}>
@@ -656,6 +789,7 @@ function Audition({
             refresh={refresh}
             report={report}
             apply={refine}
+            initialMix="solo"
           />
           {review?.status === "complete" && (
             <details className="correction">

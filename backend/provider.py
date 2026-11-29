@@ -134,12 +134,28 @@ class VoiceDirector:
                 return body
         except urllib.error.HTTPError as exc:
             status = exc.code
+            detail = ""
+            if status in (422, 503):
+                # Validation and availability details are safe to show (field
+                # names, quota state) and say exactly what to fix.
+                try:
+                    raw = json.loads(exc.read(4096)).get("detail")
+                    if isinstance(raw, list):
+                        detail = "; ".join(f"{d.get('field', '?')}: {d.get('message', '')}" for d in raw if isinstance(d, dict))
+                    elif isinstance(raw, str):
+                        detail = raw
+                except (ValueError, AttributeError, OSError):
+                    detail = ""
             message = {
                 401: "The provider rejected the proxy credentials.",
                 403: "This credential has no access to the service.",
                 422: "The provider rejected the generation form. Verify its fields against the deployed client.",
                 503: "Voice Director is unavailable. Check the generation allowance and service status.",
             }.get(status, f"The provider returned HTTP {status}.")
+            if detail and status == 422:
+                message = f"The provider rejected the request: {detail[:300]}"
+            elif detail:
+                message = f"Voice Director is unavailable: {detail[:300]}"
             raise ProviderFailure(
                 message, bool(data) and status >= 500 and status != 503
             ) from None
@@ -173,8 +189,9 @@ class VoiceDirector:
             raise ProviderFailure("Unexpected health response.") from None
 
     def generate(self, recipe, reference):
-        # The PDF specifies CLI arguments. The multipart field names below follow
-        # those names. No public schema was available to confirm live encoding.
+        # Field names verified against the live service's validation errors
+        # (29 Nov 2026): text, character_id, shot_id, line_id, emotion,
+        # output_format (wav|mp3) and the file field reference_audio.
         fields = {
             key: recipe[key]
             for key in ("text", "character_id", "shot_id", "line_id", "emotion")
@@ -191,7 +208,7 @@ class VoiceDirector:
             )
             body.extend(value.encode() + b"\r\n")
         body.extend(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="reference"; filename="character.{kind}"\r\nContent-Type: {mime}\r\n\r\n'.encode()
+            f'--{boundary}\r\nContent-Disposition: form-data; name="reference_audio"; filename="character.{kind}"\r\nContent-Type: {mime}\r\n\r\n'.encode()
         )
         body.extend(data)
         body.extend(f"\r\n--{boundary}--\r\n".encode())

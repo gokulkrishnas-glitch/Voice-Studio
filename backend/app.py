@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
@@ -23,7 +23,7 @@ from .mailer import Mailer
 from .mixdown import MixOptions
 from .soundscapes import COMPOSITE_LEAD_IN
 from .store import SAMPLE_MOVIE, ROOT, Problem, Store
-from .voice_profiler import ai_predict_voice
+from .voice_profiler import VoiceAIError, ai_predict_voice, generate_reference
 
 
 class ProjectCreate(BaseModel):
@@ -95,6 +95,18 @@ class ExportRequest(BaseModel):
     approved_only: bool = False
     title: str = Field(default="", max_length=120)
     options: ExportOptions = Field(default_factory=ExportOptions)
+
+
+class ReferenceVoice(BaseModel):
+    openai_voice: str = Field(min_length=1, max_length=20)
+    reference_script: str = Field(min_length=3, max_length=400)
+    name: str = Field(default="", max_length=60)
+    brief: str = Field(default="", max_length=1200)
+    role: str = Field(default="", max_length=300)
+    look: str = Field(default="", max_length=500)
+    sound: str = Field(default="", max_length=400)
+    delivery: str = Field(default="", max_length=400)
+    emotion: str = Field(default="", max_length=20)
 
 
 class Approval(BaseModel):
@@ -708,6 +720,15 @@ def build_app(directory=None, provider=None, live=None):
             prediction["image"] = saved_filename
             prediction["image_url"] = f"/api/images/{saved_filename}"
         return prediction
+
+    @app.post("/api/characters/reference-voice")
+    def reference_voice_endpoint(req: Request, data: ReferenceVoice):
+        """Generate a character-specific reference clip (WAV) with an AI voice."""
+        try:
+            wav = generate_reference(data.model_dump())
+        except VoiceAIError as exc:
+            raise Problem(502, str(exc)) from None
+        return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/images/{filename}")
     def get_image(req: Request, filename: str):

@@ -48,6 +48,7 @@ export function Player({
   words = [],
   focus = null,
   readOnly = false,
+  initialMix = "composite",
 }: {
   take: Take;
   voice: string;
@@ -62,6 +63,8 @@ export function Player({
   /** An interval pushed from an AI finding to load into the pinpoint panel. */
   focus?: PinFocus | null;
   readOnly?: boolean;
+  /** Character auditions start on the clean dialogue track. */
+  initialMix?: "composite" | "solo";
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
@@ -70,7 +73,7 @@ export function Player({
   const audio = useRef<HTMLAudioElement>(null);
 
   // Playback mode: "composite" (Master mix: Dialogue + Ambience + Foley) or "solo" (Dialogue only)
-  const [mixMode, setMixMode] = useState<"composite" | "solo">("composite");
+  const [mixMode, setMixMode] = useState<"composite" | "solo">(initialMix);
   const [renderingComposite, setRenderingComposite] = useState(false);
   const [compositeKey, setCompositeKey] = useState(Date.now());
 

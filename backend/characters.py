@@ -34,6 +34,10 @@ class VoiceProfile(BaseModel):
     seed: str = "Theo"
     pitch: int = Field(default=0, ge=-5, le=5)
     color: int = Field(default=0, ge=-9, le=9)
+    # AI-generated reference voice (basis "ai"): the OpenAI base voice and the
+    # script it performed, kept so a later version can regenerate it.
+    openai_voice: str = Field(default="", max_length=20)
+    reference_script: str = Field(default="", max_length=400)
 
 
 def starting_voice(profile):
@@ -67,7 +71,12 @@ def save_version(store, profile, audio=None, character=None):
     if profile.emotion not in PRESETS:
         raise Problem(422, "Choose an available emotion.")
     upload_type = None
-    if profile.basis in ("upload", "design"):
+    if profile.basis == "ai":
+        from .voice_profiler import VOICES
+        if profile.openai_voice not in VOICES:
+            raise Problem(422, "Choose one of the AI base voices.")
+        profile.authorized = True  # synthetic voice, generated for this character
+    if profile.basis in ("upload", "design", "ai"):
         if not profile.authorized or not audio:
             raise Problem(
                 422, "Attach a reference and confirm permission to use this voice."
@@ -138,6 +147,8 @@ def save_version(store, profile, audio=None, character=None):
         )
         if fields["basis"] == "design":
             fields["reference_label"] = f"Studio design · {fields['seed']}"
+        if fields["basis"] == "ai":
+            fields["reference_label"] = f"AI voice · {fields['openai_voice']}"
         version = last["version"] + 1 if last else 1
         db.execute(
             "INSERT INTO voice_versions(id,character,version,profile,reference) VALUES(?,?,?,?,?)",

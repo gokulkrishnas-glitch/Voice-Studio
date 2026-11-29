@@ -39,6 +39,8 @@ export interface VoiceDraft {
   seed: string;
   pitch: number;
   color: number;
+  openai_voice?: string;
+  reference_script?: string;
 }
 export interface VoicePrediction {
   name: string;
@@ -58,6 +60,11 @@ export interface VoicePrediction {
   rationale: string;
   image?: string;
   image_url?: string;
+  openai_voice: string;
+  reference_script: string;
+  /** "ai" when the model designed it; "estimate" for the keyword fallback. */
+  source: "ai" | "estimate";
+  notice?: string;
 }
 export interface VoiceVersion extends VoiceDraft {
   id: string;
@@ -279,6 +286,20 @@ export function mediaUrl(path: string) {
   const url = new URL(path, window.location.origin);
   url.searchParams.set("context", projectContext);
   return url.pathname + url.search;
+}
+/** POST JSON and return the binary response (for generated audio). */
+export async function apiBlob(path: string, body: unknown): Promise<Blob> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const reply = await fetch(mediaUrl(path), {
+    method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body),
+  });
+  if (reply.status === 401) unauthorized?.();
+  if (!reply.ok) {
+    const data = await reply.json().catch(() => ({}));
+    throw new Error(typeof data.detail === "string" ? data.detail : "The request failed. Try again.");
+  }
+  return reply.blob();
 }
 export async function api<T>(
   path: string,
