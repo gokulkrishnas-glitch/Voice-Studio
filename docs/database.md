@@ -29,6 +29,7 @@ erDiagram
     scenes ||--o{ lines : "sequence of"
     lines ||--o{ takes : "recorded as"
     lines ||--o{ jobs : "render requests"
+    WORKSPACE ||--o{ sound_jobs : "sound generation requests"
     takes ||--o{ markers : "pinned issues"
     takes ||--o| reviews : "AI review"
     characters ||--o{ voice_versions : versions
@@ -52,7 +53,8 @@ erDiagram
 | `markers` | Issues pinned to a take interval | times are seconds on the dialogue take |
 | `reviews` | AI review per take, resumable | transcript, word timings, listening notes, findings |
 | `characters`, `voice_versions`, `archived_characters` | Character voices and their versions | version numbers unique per character |
-| `custom_sounds` | Uploaded ambience, effects, music | optional project scope |
+| `custom_sounds` | Uploaded, recorded or generated ambience/effects/music | optional project scope; source/model/prompt provenance |
+| `sound_jobs` | Non-speech generation queue | immutable recipe, compiled prompt, provider/model and result asset |
 | `exports` | Rendered scene / multi-scene files | cue sheet, sections, skipped lines, options |
 
 Flexible structures (emotion arcs, Foley cue lists, ambience settings, voice

@@ -27,7 +27,7 @@ Start with the [build map](build-map.md). Read a subsystem contract before chang
 - Ship the supplied story as a playable fixture. Mark imported audio with its origin. Count only an actual successful provider response as a generated take.
 - Treat high-fidelity cloning, cross-language control and precise phrase repair as measured capabilities. Page 11 of the architecture contains proposed pilot thresholds.
 - Require an account for every studio and media request. Keep opaque sessions on the server and isolate each account’s database and audio.
-- Keep speech synthesis and non-speech sound generation behind separate provider contracts. Chatterbox owns dialogue/voice cloning; the Sound Library owns ambience, Foley, effects and music regardless of whether an asset is built in, uploaded or produced by a future sound-generation provider.
+- Keep speech synthesis and non-speech sound generation behind separate provider contracts. Chatterbox owns dialogue/voice cloning. The Sound Library sends ambience/Foley/SFX to ElevenLabs SFX v3 and scores to Music v2.5, while recording and upload use the same validated asset path.
 - Share individual projects through opaque membership contexts. Keep media in the owner’s workspace, filter shared state to one project, and enforce role/scope on the server rather than trusting hidden frontend controls.
 
 The adjacent architecture PDF and Word document capture the original proposal. These Markdown files track implementation decisions as the project evolves.

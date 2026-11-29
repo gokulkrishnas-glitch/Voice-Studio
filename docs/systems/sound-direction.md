@@ -36,7 +36,7 @@ It addresses four core director requirements:
 - `lines.foley`: JSON array of `FoleyCue` (`id`, `sfx`, `label`, `position`, `offset`, `volume`).
 - `lines.ambience`: Line-specific atmosphere override.
 - `takes.composite_media`: Tracks the master rendered composite WAV file.
-- `custom_sounds`: Stores user-uploaded ambience, effects and music with creative brief, duration, project scope and archive state. See [Sound Library](sound-library.md).
+- `custom_sounds`: Stores uploaded, recorded and AI-generated ambience/effects/music with creative brief, duration, project scope, archive state and provider provenance. `sound_jobs` durably tracks the separate non-speech generation queue. See [Sound Library](sound-library.md).
 
 ### 4. REST API Endpoints (`backend/app.py`)
 | Endpoint | Method | Description |
@@ -48,6 +48,7 @@ It addresses four core director requirements:
 | `/api/soundscapes/foley/{preset}/audio` | GET | Stream Foley sound effect audio |
 | `/api/soundscapes/upload` | POST | Upload custom ambience or Foley audio clip |
 | `/api/sounds` | POST | Add a validated, reusable ambience, Foley/SFX or music asset |
+| `/api/sound-generations` | POST | Queue a structured ambience, Foley/SFX or music generation brief |
 | `/api/sounds/{sound}/audio` | GET | Stream a reusable account-owned sound |
 | `/api/lines/{line}/composite` | POST | Render master scene composite WAV |
 | `/api/takes/{take}/composite-audio` | GET | Stream/download master scene composite WAV |

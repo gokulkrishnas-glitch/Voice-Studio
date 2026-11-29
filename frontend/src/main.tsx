@@ -1641,7 +1641,8 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
   }, []);
   const pending =
     studio?.reviews.some((r) => ["pending", "running"].includes(r.status)) ||
-    studio?.jobs.some((j) => j.state === "running" || j.state === "queued");
+    studio?.jobs.some((j) => j.state === "running" || j.state === "queued") ||
+    studio?.sound_jobs?.some((j) => j.state === "running" || j.state === "queued");
   useEffect(() => {
     if (!pending) return;
     const interval = setInterval(

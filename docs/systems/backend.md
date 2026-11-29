@@ -30,7 +30,7 @@ Move the local account boundary to role-based team authorization, PostgreSQL tra
 | POST /api/auth/login | email, password, remember → session |
 | POST /api/auth/recover | email, recovery code, new password → rotated code and session |
 | POST /api/auth/logout | Revoke the current server-side session and clear its cookie |
-| GET /api/studio | Projects, scenes, lines, cast, reusable sounds, takes, approvals, jobs and capability flags |
+| GET /api/studio | Projects, scenes, lines, cast, reusable sounds, voice/sound jobs, takes, approvals and capability flags |
 | POST /api/projects | title, kind, description → durable project ID and details |
 | GET /api/projects | List of account projects with id, title, kind and description |
 | POST /api/scenes | title, script, default voice, movie and optional project ID → scene ID |
@@ -43,6 +43,7 @@ Move the local account boundary to role-based team authorization, PostgreSQL tra
 | GET /api/cast/{voice}/audio | Bundled MP3 or the account-owned version’s MP3/WAV reference |
 | GET /api/lines/{id}/download | Current approved line MP3 with stable filename |
 | POST /api/sounds | Validate and store an account-owned ambience, Foley/SFX or music upload |
+| POST /api/sound-generations | Validate a structured sound brief and enqueue provider generation |
 | GET /api/sounds/{id}/audio | Stream an account-owned sound by database ID |
 | PUT /api/sounds/{id}/archive | Hide or restore an uploaded sound without deleting scene references |
 | GET /api/projects/{id}/members | Owner, active collaborators and pending invitations |

@@ -29,6 +29,7 @@ Open `.env` and fill in only what you need:
 | --- | --- |
 | `OPENAI_API_KEY` | AI review of takes and AI direction planning |
 | `VOICE_ENABLE_GENERATION=1` + `VOICE_CREDENTIALS_FILE` | Rendering new takes with the Chatterbox voice service |
+| `ELEVENLABS_API_KEY` | AI ambience/SFX with SFX v3 and original music with Music v2.5 |
 | `MAIL_ENABLED=1` + the `SMTP_*` values | Welcome and password-reset emails |
 
 Never commit `.env` — it is already ignored by Git.
@@ -48,6 +49,7 @@ The first run installs everything automatically (takes a minute or two). Then op
 3. **AI review** (needs `OPENAI_API_KEY`): open *Review this take* → *Run AI review*. Each finding shows where it happens in the audio; *Pinpoint & play* jumps straight to it.
 4. Click *Use in retake* to add a note to the direction, save, then *Render one take*.
 5. Approve the best take. Download one scene from the scene bar (WAV or MP3), or open **Export audio** in the sidebar to merge several scenes, in any order, into one track with a cue sheet.
+6. Open **Sound Library** to generate, record, or upload reusable ambience, Foley/SFX, and music. AI generation is shown as unavailable until `ELEVENLABS_API_KEY` is configured; it never substitutes a demo clip.
 
 ## Common problems
 

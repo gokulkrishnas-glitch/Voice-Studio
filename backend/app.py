@@ -22,6 +22,14 @@ from .provider import PRESETS, REFERENCE_LIMIT, ProviderFailure, VoiceDirector
 from .mailer import Mailer
 from .mixdown import MixOptions
 from .soundscapes import COMPOSITE_LEAD_IN
+from .sound_direction import compile_prompt
+from .sound_provider import (
+    MUSIC_MODEL,
+    SFX_MODEL,
+    SoundDirector,
+    SoundProviderFailure,
+    sound_generation_available,
+)
 from .store import CAST, SAMPLE_MOVIE, ROOT, Problem, Store
 from .voice_profiler import VoiceAIError, ai_predict_voice, generate_reference
 
@@ -153,6 +161,31 @@ class Archive(BaseModel):
     archived: bool
 
 
+class SoundGeneration(BaseModel):
+    request_key: UUID
+    name: str = Field(min_length=1, max_length=100)
+    kind: str = Field(pattern="^(ambience|foley|music)$")
+    category: str = Field(default="Custom", max_length=60)
+    project: str = Field(default="", max_length=64)
+    brief: str = Field(min_length=3, max_length=800)
+    source: str = Field(default="", max_length=180)
+    action: str = Field(default="", max_length=180)
+    environment: str = Field(default="", max_length=180)
+    perspective: str = Field(default="", max_length=180)
+    texture: str = Field(default="", max_length=180)
+    timing: str = Field(default="", max_length=180)
+    mood: str = Field(default="", max_length=180)
+    style: str = Field(default="", max_length=180)
+    avoid: str = Field(default="", max_length=250)
+    duration: float | None = Field(default=None, ge=0.5, le=300, allow_inf_nan=False)
+    loop: bool = False
+    prompt_influence: float = Field(default=0.45, ge=0, le=1, allow_inf_nan=False)
+    instruments: str = Field(default="", max_length=240)
+    tempo: str = Field(default="", max_length=100)
+    structure: str = Field(default="", max_length=240)
+    instrumental: bool = True
+
+
 class CollaboratorInvite(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     role: str = Field(default="editor", pattern="^(editor|viewer)$")
@@ -259,9 +292,32 @@ def run_one(store, provider, ai=None):
     return True
 
 
-def build_app(directory=None, provider=None, live=None):
+def run_one_sound(store, provider, ai=None):
+    job = store.next_sound_job()
+    if not job:
+        return False
+    try:
+        recipe = json.loads(job["recipe"])
+        prompt, compiler = compile_prompt(recipe, ai)
+        audio, _, metadata = provider.generate(recipe, prompt)
+        store.finish_sound_job(job, audio, metadata, prompt, compiler)
+    except Exception as exc:  # provider boundary: preserve uncertain dispatches
+        uncertain = not isinstance(exc, (SoundProviderFailure, ValueError)) or getattr(
+            exc, "uncertain", False
+        )
+        message = (
+            str(exc)
+            if isinstance(exc, (SoundProviderFailure, ValueError))
+            else "Sound generation was interrupted. Check provider history before retrying."
+        )
+        store.fail_sound_job(job["id"], message, uncertain)
+    return True
+
+
+def build_app(directory=None, provider=None, live=None, sound_provider=None):
     directory = Path(directory or os.getenv("STUDIO_DATA_DIR", ROOT / ".data"))
     enabled = live if live is not None else os.getenv("VOICE_ENABLE_GENERATION") == "1"
+    sound_enabled = sound_provider is not None or sound_generation_available()
     allowed_hosts = {
         host.strip().casefold()
         for host in os.getenv("STUDIO_ALLOWED_HOSTS", "127.0.0.1,localhost,::1").split(",")
@@ -297,8 +353,16 @@ def build_app(directory=None, provider=None, live=None):
                     db.execute(
                         "UPDATE reviews SET status='failed',error='Review interrupted by restart.' WHERE status IN ('pending','running')"
                     )
+                    db.execute(
+                        "UPDATE sound_jobs SET state='uncertain',message='Server restarted during provider dispatch. Check provider history.' WHERE state='running'"
+                    )
+                    if not sound_enabled:
+                        db.execute(
+                            "UPDATE sound_jobs SET state='failed',message='AI sound generation is not configured on this server.' WHERE state='queued'"
+                        )
             stop = threading.Event()
             engine = provider or VoiceDirector()
+            sound_engine = sound_provider or (SoundDirector() if sound_enabled else None)
 
             def loop():
                 while not stop.is_set():
@@ -313,14 +377,31 @@ def build_app(directory=None, provider=None, live=None):
                         stop.wait(0.4)
 
             worker = threading.Thread(target=loop, daemon=True)
+            def sound_loop():
+                while not stop.is_set():
+                    worked = False
+                    for account_store in list(app.state.stores.values()):
+                        worked = run_one_sound(
+                            account_store,
+                            sound_engine,
+                            OpenAIReview() if os.getenv("OPENAI_API_KEY") else None,
+                        ) or worked
+                    if not worked:
+                        stop.wait(0.5)
+
+            sound_worker = threading.Thread(target=sound_loop, daemon=True)
             if enabled:
                 worker.start()
+            if sound_enabled:
+                sound_worker.start()
             try:
                 yield
             finally:
                 stop.set()
                 if enabled:
                     worker.join()
+                if sound_enabled:
+                    sound_worker.join()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
@@ -414,7 +495,7 @@ def build_app(directory=None, provider=None, live=None):
                 if req.method not in ("GET", "HEAD", "OPTIONS") and (
                     path == "/api/projects"
                     or path.startswith("/api/characters")
-                    or path in {"/api/sounds", "/api/soundscapes/upload"}
+                    or path in {"/api/sounds", "/api/sound-generations", "/api/soundscapes/upload"}
                     or (path.startswith("/api/sounds/") and path.endswith("/archive"))
                 ):
                     return JSONResponse(
@@ -552,6 +633,13 @@ def build_app(directory=None, provider=None, live=None):
             "presets": PRESETS,
             "generation_enabled": enabled,
             "ai_enabled": bool(os.getenv("OPENAI_API_KEY")),
+            "sound_generation": {
+                "enabled": sound_enabled,
+                "provider": "ElevenLabs" if sound_enabled else "",
+                "sfx_model": SFX_MODEL,
+                "music_model": MUSIC_MODEL,
+                "prompt_optimizer": bool(os.getenv("OPENAI_API_KEY")),
+            },
             "composite_lead_in": COMPOSITE_LEAD_IN,
         }
 
@@ -875,15 +963,34 @@ def build_app(directory=None, provider=None, live=None):
         kind: str = Form("foley"),
         description: str = Form("", max_length=500),
         project: str = Form(""),
+        source: str = Form("upload"),
         file: UploadFile = File(...),
     ):
+        if source not in {"upload", "recording"}:
+            raise Problem(422, "Sound source must be an upload or an in-app recording.")
         data = file.file.read(50 * 1024 * 1024 + 1)
         if len(data) > 50 * 1024 * 1024:
             raise Problem(422, "Audio file must be under 50 MiB.")
         ext = Path(file.filename or "sound.wav").suffix.lstrip(".").lower()
         return account_store(req).save_custom_sound(
-            data, name, category, kind, ext, description, project
+            data, name, category, kind, ext, description, project, source=source
         )
+
+    @app.post("/api/sound-generations", status_code=202)
+    def create_sound_generation(req: Request, data: SoundGeneration):
+        if not sound_enabled:
+            raise Problem(
+                409,
+                "AI sound generation is not configured. Add ELEVENLABS_API_KEY on the server and restart it.",
+            )
+        if data.kind == "music":
+            if data.duration is not None and data.duration < 3:
+                raise Problem(422, "Music must be at least 3 seconds long.")
+        elif data.duration is not None and data.duration > 30:
+            raise Problem(422, "Sound effects and ambience can be up to 30 seconds; use looping for longer beds.")
+        recipe = data.model_dump(mode="json")
+        job = account_store(req).enqueue_sound(recipe)
+        return {"id": job, "state": "queued", "message": "Sound generation queued."}
 
     @app.get("/api/sounds/{sound}/audio")
     def stream_sound_asset(req: Request, sound: str):

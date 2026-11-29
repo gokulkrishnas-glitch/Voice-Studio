@@ -134,11 +134,29 @@ export interface SoundAsset {
   category: string;
   description: string;
   icon?: string;
-  source: "built_in" | "upload";
+  source: "built_in" | "upload" | "recording" | "generated";
   project: string;
   duration?: number;
   audio_url: string;
   archived: boolean;
+  provider?: string;
+  model?: string;
+  prompt?: string;
+}
+
+export interface SoundJob {
+  id: string;
+  name: string;
+  kind: SoundAsset["kind"];
+  category: string;
+  project: string;
+  state: "queued" | "running" | "complete" | "failed" | "uncertain";
+  message: string;
+  sound: string | null;
+  provider: string;
+  model: string;
+  compiled_prompt: string;
+  created_at: number;
 }
 
 export interface Line {
@@ -229,8 +247,16 @@ export interface Studio {
   foley?: FoleyPreset[];
   music?: MusicPreset[];
   sounds?: SoundAsset[];
+  sound_jobs?: SoundJob[];
   generation_enabled: boolean;
   ai_enabled: boolean;
+  sound_generation?: {
+    enabled: boolean;
+    provider: string;
+    sfx_model: string;
+    music_model: string;
+    prompt_optimizer: boolean;
+  };
   exports?: ExportRecord[];
   /** Seconds of lead-in before dialogue in a per-line master composite. */
   composite_lead_in?: number;

@@ -106,7 +106,17 @@ class Store:
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
                     category TEXT NOT NULL, filename TEXT NOT NULL, created_at REAL NOT NULL,
                     description TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
-                    duration REAL NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+                    duration REAL NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+                    source TEXT NOT NULL DEFAULT 'upload', provider TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS sound_jobs(
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                    category TEXT NOT NULL, project TEXT NOT NULL DEFAULT '',
+                    recipe TEXT NOT NULL, compiled_prompt TEXT NOT NULL DEFAULT '',
+                    state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', sound TEXT,
+                    provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+                    usage TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS sound_jobs_active ON sound_jobs(state, created_at);
                 CREATE TABLE IF NOT EXISTS exports(
                     id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects,
                     title TEXT NOT NULL, scenes TEXT NOT NULL, format TEXT NOT NULL,
@@ -133,6 +143,10 @@ class Store:
                 ("custom_sounds", "project", "TEXT NOT NULL DEFAULT ''"),
                 ("custom_sounds", "duration", "REAL NOT NULL DEFAULT 0"),
                 ("custom_sounds", "archived", "INTEGER NOT NULL DEFAULT 0"),
+                ("custom_sounds", "source", "TEXT NOT NULL DEFAULT 'upload'"),
+                ("custom_sounds", "provider", "TEXT NOT NULL DEFAULT ''"),
+                ("custom_sounds", "model", "TEXT NOT NULL DEFAULT ''"),
+                ("custom_sounds", "prompt", "TEXT NOT NULL DEFAULT ''"),
             ]:
                 try:
                     db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {defn}")
@@ -242,6 +256,8 @@ class Store:
                     ("lines", "SELECT * FROM lines WHERE scene IS NOT NULL ORDER BY sort_order ASC, rowid ASC", ()),
                     ("takes", "SELECT id,line,revision,source,duration,note,voice,emotion,composite_media,engine FROM takes ORDER BY rowid", ()),
                     ("jobs", "SELECT id,line,state,message,take FROM jobs ORDER BY rowid", ()),
+                    ("sound_jobs", """SELECT id,name,kind,category,project,state,message,sound,
+                        provider,model,compiled_prompt,created_at FROM sound_jobs ORDER BY rowid DESC""", ()),
                 ]
             }
             state["exports"] = [
@@ -269,7 +285,7 @@ class Store:
                         "id": cs["id"],
                         "name": cs["name"],
                         "category": cs["category"] or "Custom",
-                        "description": "User uploaded atmosphere",
+                        "description": cs["description"] or "Reusable atmosphere",
                         "icon": "🎵",
                         "default_volume": 0.25,
                         "custom": cs["filename"],
@@ -283,7 +299,7 @@ class Store:
                         "id": cs["id"],
                         "name": cs["name"],
                         "category": cs["category"] or "Custom",
-                        "description": "User uploaded sound effect",
+                        "description": cs["description"] or "Reusable sound effect",
                         "icon": "🔊",
                         "default_volume": 0.80,
                         "custom": cs["filename"],
@@ -324,6 +340,10 @@ class Store:
             "lines": lines,
             "takes": takes,
             "jobs": [job for job in state["jobs"] if job["line"] in line_ids],
+            "sound_jobs": [
+                job for job in state.get("sound_jobs", [])
+                if not job.get("project") or job.get("project") == project_id
+            ],
             "reviews": [row for row in state["reviews"] if row["take"] in take_ids],
             "markers": [row for row in state["markers"] if row["take"] in take_ids],
             "exports": [row for row in state["exports"] if row["project"] == project_id],
@@ -352,6 +372,7 @@ class Store:
             "take": ("""SELECT sp.project FROM takes t JOIN lines l ON l.id=t.line
                 JOIN scene_projects sp ON sp.scene=l.scene WHERE t.id=?""",),
             "sound": ("SELECT NULLIF(project,'') AS project FROM custom_sounds WHERE id=?",),
+            "sound_job": ("SELECT NULLIF(project,'') AS project FROM sound_jobs WHERE id=?",),
             "export": ("SELECT project FROM exports WHERE id=?",),
         }
         if resource not in queries:
@@ -393,8 +414,11 @@ class Store:
             assets.append({
                 "id": sound["id"], "name": sound["name"], "kind": sound["kind"],
                 "category": sound["category"], "description": sound["description"],
-                "source": "upload", "project": sound["project"],
+                "source": sound.get("source") or "upload", "project": sound["project"],
                 "duration": sound["duration"], "archived": bool(sound["archived"]),
+                "provider": sound.get("provider") or "",
+                "model": sound.get("model") or "",
+                "prompt": sound.get("prompt") or "",
                 "audio_url": f"/api/sounds/{sound['id']}/audio",
             })
         return assets
@@ -693,6 +717,95 @@ class Store:
             if row:
                 db.execute("UPDATE jobs SET state='running' WHERE id=?", (row["id"],))
             return dict(row) if row else None
+
+    def enqueue_sound(self, recipe):
+        name = " ".join(str(recipe.get("name", "")).split())
+        kind = str(recipe.get("kind", "")).strip().lower()
+        category = " ".join(str(recipe.get("category", "Custom")).split()) or "Custom"
+        project = str(recipe.get("project", "")).strip()
+        if not 1 <= len(name) <= 100:
+            raise Problem(422, "Give this sound a concise library name.")
+        if kind not in {"ambience", "foley", "music"}:
+            raise Problem(422, "Choose ambience, sound effect, or music.")
+        if len(category) > 60:
+            raise Problem(422, "Keep the category under 60 characters.")
+        key = str(recipe.get("request_key") or identifier())
+        recipe = {**recipe, "name": name, "kind": kind, "category": category, "project": project}
+        with self.connection(True) as db:
+            existing = db.execute("SELECT id FROM sound_jobs WHERE id=?", (key,)).fetchone()
+            if existing:
+                return key
+            active = db.execute(
+                "SELECT COUNT(*) AS total FROM sound_jobs WHERE state IN ('queued','running')"
+            ).fetchone()
+            if active and active["total"] >= 3:
+                raise Problem(429, "Finish one of the three active sound jobs before queueing another.")
+            if project and not db.execute(
+                "SELECT 1 FROM projects WHERE id=?", (project,)
+            ).fetchone():
+                raise Problem(422, "Choose an existing project or make the sound reusable everywhere.")
+            db.execute(
+                """INSERT INTO sound_jobs(
+                    id,name,kind,category,project,recipe,state,created_at
+                    ) VALUES(?,?,?,?,?,?,'queued',?)""",
+                (key, name, kind, category, project, json.dumps(recipe), time.time()),
+            )
+        return key
+
+    def next_sound_job(self):
+        with self.connection(True) as db:
+            row = db.execute(
+                "SELECT * FROM sound_jobs WHERE state='queued' ORDER BY rowid LIMIT 1"
+            ).fetchone()
+            if row:
+                db.execute("UPDATE sound_jobs SET state='running' WHERE id=?", (row["id"],))
+            return dict(row) if row else None
+
+    def finish_sound_job(self, job, audio, metadata, prompt, compiler):
+        recipe = json.loads(job["recipe"])
+        description = str(recipe.get("brief") or prompt)[:500]
+        sound = self.save_custom_sound(
+            audio,
+            recipe["name"],
+            recipe["category"],
+            recipe["kind"],
+            metadata.get("format", "mp3"),
+            description,
+            recipe.get("project", ""),
+            source="generated",
+            provider=metadata.get("provider", ""),
+            model=metadata.get("model", ""),
+            prompt=prompt,
+        )
+        usage = {
+            key: value
+            for key, value in metadata.items()
+            if key in {"request_id", "song_id", "character_cost"} and value
+        }
+        message = (
+            "Prompt optimized with GPT-6.2 Sol."
+            if compiler == "gpt-6.2-sol"
+            else "Generated from the structured sound brief."
+        )
+        if compiler == "structured-fallback":
+            message = "Generated with the structured compiler because prompt optimization was unavailable."
+        with self.connection(True) as db:
+            db.execute(
+                """UPDATE sound_jobs SET state='complete',message=?,sound=?,provider=?,model=?,
+                    compiled_prompt=?,usage=? WHERE id=?""",
+                (
+                    message, sound["id"], metadata.get("provider", ""),
+                    metadata.get("model", ""), prompt, json.dumps(usage), job["id"],
+                ),
+            )
+        return sound
+
+    def fail_sound_job(self, job_id, message, uncertain=False):
+        with self.connection(True) as db:
+            db.execute(
+                "UPDATE sound_jobs SET state=?,message=? WHERE id=?",
+                ("uncertain" if uncertain else "failed", str(message)[:500], job_id),
+            )
 
     def finish(self, job, audio, duration, auto_review=False, engine="chatterbox", message=""):
         take = identifier()
@@ -1191,16 +1304,24 @@ class Store:
 
     def save_custom_sound(self, data: bytes, name: str, category: str,
                           kind: str = "foley", extension: str = "wav",
-                          description: str = "", project: str = "") -> dict:
+                          description: str = "", project: str = "",
+                          source: str = "upload", provider: str = "",
+                          model: str = "", prompt: str = "") -> dict:
         name = " ".join(name.split())
         category = " ".join(category.split()) or "Custom"
         description = description.strip()
         kind = kind.strip().lower()
         extension = extension.strip().lower()
+        source = source.strip().lower()
+        provider = provider.strip()[:80]
+        model = model.strip()[:100]
+        prompt = " ".join(prompt.split())[:4100]
         if not 1 <= len(name) <= 100 or len(category) > 60 or len(description) > 500:
             raise Problem(422, "Enter a sound name and keep its notes concise.")
         if kind not in {"ambience", "foley", "music"}:
             raise Problem(422, "Choose ambience, sound effect, or music.")
+        if source not in {"upload", "recording", "generated"}:
+            raise Problem(422, "Unknown sound source.")
         if extension not in {"wav", "mp3", "m4a", "ogg"}:
             raise Problem(422, "Please upload a WAV, MP3, M4A, or OGG file.")
         if not data:
@@ -1231,9 +1352,13 @@ class Store:
             os.replace(temp, path)
             db.execute(
                 """INSERT INTO custom_sounds(
-                    id,name,kind,category,filename,created_at,description,project,duration,archived
-                    ) VALUES(?,?,?,?,?,?,?,?,?,0)""",
-                (sid, name, kind, category, filename, time.time(), description, project, duration),
+                    id,name,kind,category,filename,created_at,description,project,duration,archived,
+                    source,provider,model,prompt
+                    ) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?,?)""",
+                (
+                    sid, name, kind, category, filename, time.time(), description, project,
+                    duration, source, provider, model, prompt,
+                ),
             )
         return {
             "id": sid,
@@ -1244,7 +1369,10 @@ class Store:
             "description": description,
             "project": project,
             "duration": duration,
-            "source": "upload",
+            "source": source,
+            "provider": provider,
+            "model": model,
+            "prompt": prompt,
             "audio_url": f"/api/sounds/{sid}/audio",
         }
 

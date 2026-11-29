@@ -103,6 +103,17 @@ class CollaborationApiTests(unittest.IsolatedAsyncioTestCase):
                     "Collaborative scene",
                     [scene["title"] for scene in owner_store.state()["scenes"]],
                 )
+                status, error = await request(
+                    app, "POST", "/api/sound-generations", query={"context": context},
+                    cookie=token, csrf=csrf,
+                    body={
+                        "request_key": "f4f39c1f-2b40-4468-8d48-1feb5e0d4d94",
+                        "name": "Shared effect", "kind": "foley", "category": "Custom",
+                        "project": shared_project, "brief": "A door closes in a quiet room",
+                    },
+                )
+                self.assertEqual(status, 403)
+                self.assertIn("reusable libraries", error["detail"])
 
 
 if __name__ == "__main__":

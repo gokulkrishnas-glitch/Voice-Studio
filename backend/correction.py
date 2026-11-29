@@ -133,23 +133,26 @@ class OpenAIReview:
                 "The OpenAI request did not return a usable response."
             ) from None
 
-    def sol(self, instructions, data, schema):
+    def sol(self, instructions, data, schema, max_output_tokens=None):
+        payload = {
+            "model": model("OPENAI_DIRECTOR_MODEL", "gpt-6.2-sol"),
+            "store": False,
+            "instructions": instructions,
+            "input": json.dumps(data),
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": "studio_result",
+                    "strict": True,
+                    "schema": schema,
+                }
+            },
+        }
+        if max_output_tokens:
+            payload["max_output_tokens"] = max_output_tokens
         result = self.request(
             "responses",
-            {
-                "model": model("OPENAI_DIRECTOR_MODEL", "gpt-6.2-sol"),
-                "store": False,
-                "instructions": instructions,
-                "input": json.dumps(data),
-                "text": {
-                    "format": {
-                        "type": "json_schema",
-                        "name": "studio_result",
-                        "strict": True,
-                        "schema": schema,
-                    }
-                },
-            },
+            payload,
         )
         for item in result.get("output", []):
             for chunk in item.get("content", []):
