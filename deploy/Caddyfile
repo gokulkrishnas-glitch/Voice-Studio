@@ -1,0 +1,9 @@
+# Automatic HTTPS (Let's Encrypt) for the public hostname, proxied to the studio.
+# STUDIO_PUBLIC_HOSTNAME comes from .env, e.g. voice.example.org or 203-0-113-10.sslip.io
+{$STUDIO_PUBLIC_HOSTNAME} {
+	encode zstd gzip
+	reverse_proxy studio:8765
+	header {
+		Strict-Transport-Security "max-age=31536000"
+	}
+}

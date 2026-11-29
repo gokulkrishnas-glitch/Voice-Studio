@@ -1,0 +1,67 @@
+# Voice Studio deployment. See docs/deployment.md.
+#
+#   docker compose up -d --build                     # studio only (http://127.0.0.1:8765 on the server)
+#   docker compose --profile tunnel up -d --build    # + Cloudflare Tunnel (HTTPS, no open ports, needs a domain on Cloudflare)
+#   docker compose --profile caddy up -d --build     # + Caddy (HTTPS on ports 80/443, works with a free sslip.io name)
+#
+# Secrets live in .env (never committed). The Chatterbox credential file, if
+# used, goes in ./secrets/ and is mounted read-only.
+
+services:
+  studio:
+    build: .
+    image: voice-studio:local
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Container-internal values; these override anything in .env.
+      STUDIO_DATA_DIR: /data
+      STUDIO_HOST: 0.0.0.0
+      STUDIO_PORT: "8765"
+      # Public hostname first, then local names used for health checks and
+      # SSH-tunnel admin access.
+      STUDIO_ALLOWED_HOSTS: ${STUDIO_PUBLIC_HOSTNAME:-localhost},127.0.0.1,localhost,studio
+    volumes:
+      - studio-data:/data
+      - ./secrets:/run/secrets:ro
+      - ./backups:/backups
+    ports:
+      # Bound to the server's loopback only. The public reaches the app through
+      # the tunnel; administrators can use `ssh -L 8765:127.0.0.1:8765 server`.
+      - "127.0.0.1:8765:8765"
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.0
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      # From Cloudflare Zero Trust → Networks → Tunnels → your tunnel → token.
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      studio:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    environment:
+      STUDIO_PUBLIC_HOSTNAME: ${STUDIO_PUBLIC_HOSTNAME:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      studio:
+        condition: service_healthy
+
+volumes:
+  studio-data:
+  caddy-data:
+  caddy-config:

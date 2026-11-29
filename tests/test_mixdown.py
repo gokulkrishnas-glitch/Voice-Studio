@@ -188,7 +188,7 @@ class StoreExportTests(unittest.TestCase):
             self.store.create_export(self.project, [self.scenes[0], self.scenes[0]])
 
 
-async def call(app, method, path, *, query=None, cookie="", csrf="", body=None):
+async def call(app, method, path, *, query=None, cookie="", csrf="", body=None, origin=""):
     payload = json.dumps(body).encode() if body is not None else b""
     headers = [(b"host", b"127.0.0.1")]
     if cookie:
@@ -197,6 +197,8 @@ async def call(app, method, path, *, query=None, cookie="", csrf="", body=None):
         headers.append((b"x-csrf-token", csrf.encode()))
     if body is not None:
         headers.append((b"content-type", b"application/json"))
+    if origin:
+        headers.append((b"origin", origin.encode()))
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
         "method": method, "scheme": "http", "path": path, "raw_path": path.encode(),

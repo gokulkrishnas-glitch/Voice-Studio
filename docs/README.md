@@ -32,6 +32,10 @@ Start with the [build map](build-map.md). Read a subsystem contract before chang
 
 The adjacent architecture PDF and Word document capture the original proposal. These Markdown files track implementation decisions as the project evolves.
 
+## Deployment
+
+[deployment.md](deployment.md) covers the single-container Docker image, Oracle Cloud Always Free, Cloudflare Tunnel/Access or Caddy HTTPS, sign-up domain restriction, backups and restore.
+
 ## Correction workflow update
 
 The [implemented correction workflow](corrections.md) covers note compilation, automated take review, timestamped human issues, editable suggestions and final approval. It supersedes the initial manual-only milestone above.

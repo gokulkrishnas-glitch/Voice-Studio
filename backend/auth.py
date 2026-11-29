@@ -164,6 +164,9 @@ class AuthStore:
         if not 2 <= len(name) <= 80:
             raise Problem(422, "Enter a name between 2 and 80 characters.")
         normalized = validate_email(email)
+        allowed = signup_domains()
+        if allowed and normalized.rsplit("@", 1)[-1] not in allowed:
+            raise Problem(403, "Registration is limited to approved email domains.")
         validate_password(password)
         password_salt, password_hash = hash_secret(password)
         recovery_code = "VDS-" + secrets.token_urlsafe(24)
@@ -551,6 +554,12 @@ class AuthStore:
                 ).rowcount
             if not changed:
                 raise Problem(404, "Collaborator or invitation not found.")
+
+
+def signup_domains() -> set[str]:
+    """Email domains allowed to register; empty means anyone (local default)."""
+    raw = os.getenv("STUDIO_SIGNUP_DOMAINS", "")
+    return {d.strip().lstrip("@").casefold() for d in raw.split(",") if d.strip()}
 
 
 def cookie_secure() -> bool:

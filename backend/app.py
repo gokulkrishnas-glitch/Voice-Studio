@@ -300,16 +300,23 @@ def build_app(directory=None, provider=None, live=None):
 
     @app.middleware("http")
     async def security(req: Request, call_next):
+        if req.url.path == "/api/health" and req.method in ("GET", "HEAD"):
+            # Liveness for container health checks. Reveals nothing and is
+            # answered before the host allowlist so probes on 127.0.0.1 work.
+            ready = getattr(app.state, "auth", None) is not None
+            return JSONResponse({"status": "ok" if ready else "starting"}, 200 if ready else 503)
         host = req.url.hostname
         if not host or host.casefold() not in allowed_hosts:
             return JSONResponse({"detail": "This host is not trusted by Voice Studio."}, 403)
         origin = req.headers.get("origin")
-        if (
-            req.method not in ("GET", "HEAD", "OPTIONS")
-            and origin
-            and urlsplit(origin).netloc != req.headers.get("host")
-        ):
-            return JSONResponse({"detail": "Cross-origin write refused."}, 403)
+        if req.method not in ("GET", "HEAD", "OPTIONS") and origin:
+            parsed = urlsplit(origin)
+            # Same origin, or an explicitly trusted hostname (a TLS-terminating
+            # proxy may forward a different Host than the browser's Origin).
+            if parsed.netloc != req.headers.get("host") and (
+                (parsed.hostname or "").casefold() not in allowed_hosts
+            ):
+                return JSONResponse({"detail": "Cross-origin write refused."}, 403)
         token = req.cookies.get(SESSION_COOKIE)
         session = app.state.auth.authenticate(token)
         req.state.user = session["user"] if session else None

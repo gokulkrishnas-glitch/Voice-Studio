@@ -11,3 +11,5 @@ dist/
 *.tsbuildinfo
 .DS_Store
 .ruff_cache/
+secrets/
+backups/

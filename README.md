@@ -61,6 +61,10 @@ The first run installs everything automatically (takes a minute or two). Then op
 
 Your projects and audio are saved in the `.data/` folder. Delete it to start fresh.
 
+## Put it online for your team
+
+One Docker container runs the backend and frontend together. Free setup on Oracle Cloud with HTTPS (Cloudflare Tunnel or Caddy), sign-ups limited to your org's email domain, and nightly backups: **[docs/deployment.md](docs/deployment.md)**.
+
 ## Run the tests
 
 ```sh
