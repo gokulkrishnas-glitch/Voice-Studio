@@ -21,14 +21,35 @@ if [[ "${1:-}" == "stop" ]]; then
   exit 0
 fi
 
+tunnel_url() {
+  docker compose logs quick-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1 || true
+}
+# Check through public DNS-over-HTTPS: asking the system resolver for a brand
+# new hostname before Cloudflare publishes it makes the OS cache "not found".
+check() { curl -s --max-time 10 --doh-url https://1.1.1.1/dns-query "$@"; }
+reachable() {  # any HTTP answer through Cloudflare means the tunnel is alive
+  local code
+  code="$(check -o /dev/null -w '%{http_code}' "$1/api/health" || true)"
+  [[ "$code" != "000" && "$code" != "530" && "$code" != "502" ]]
+}
+wait_for_url() {
+  url=""
+  for _ in $(seq 1 60); do
+    url="$(tunnel_url)"
+    [[ -n "$url" ]] && return 0
+    sleep 2
+  done
+  echo "The tunnel did not report a URL. See: docker compose logs quick-tunnel"; exit 1
+}
+
 docker compose up -d --build >/dev/null 2>&1
-url=""
-for _ in $(seq 1 60); do
-  url="$(docker compose logs quick-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1 || true)"
-  [[ -n "$url" ]] && break
-  sleep 2
-done
-[[ -n "$url" ]] || { echo "The tunnel did not report a URL. See: docker compose logs quick-tunnel"; exit 1; }
+wait_for_url
+# A quick tunnel that lost its connection for long (sleep, network drop) is
+# deleted by Cloudflare and never comes back: replace it with a fresh one.
+if ! reachable "$url"; then
+  docker compose up -d --no-deps --force-recreate quick-tunnel >/dev/null 2>&1
+  wait_for_url
+fi
 host="${url#https://}"
 
 current="$(grep -E '^STUDIO_PUBLIC_HOSTNAME=' .env.live | cut -d= -f2- || true)"
@@ -38,7 +59,7 @@ if [[ "$current" != "$host" ]]; then
   docker compose up -d --no-deps studio >/dev/null 2>&1
 fi
 for _ in $(seq 1 60); do
-  [[ "$(curl -s --max-time 10 "$url/api/health" || true)" == *'"ok"'* ]] && break
+  [[ "$(check "$url/api/health" || true)" == *'"ok"'* ]] && break
   sleep 2
 done
 echo "$url"
