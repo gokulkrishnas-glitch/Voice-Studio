@@ -97,6 +97,7 @@ Edit `.env` (`nano .env`) and set at least:
 | `STUDIO_SIGNUP_DOMAINS` | Your org's email domain(s), e.g. `example.org`. Only these can create accounts. |
 | `MAIL_STUDIO_URL` | `https://` + your public hostname (links in emails) |
 | `OPENAI_API_KEY` | For AI review (optional) |
+| `ELEVENLABS_API_KEY` | For real ambience/SFX and music generation in Sound Library (optional; Generate stays disabled without it) |
 | `VOICE_ENABLE_GENERATION`, `VOICE_CREDENTIALS_FILE` | `1` and `/run/secrets/chatterbox_voice_api.txt`, then copy the credential file into `./secrets/` (optional) |
 
 `STUDIO_HOST`, `STUDIO_PORT`, `STUDIO_DATA_DIR`, `STUDIO_ALLOWED_HOSTS` and
