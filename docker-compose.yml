@@ -15,7 +15,8 @@ services:
     image: voice-studio:local
     restart: unless-stopped
     env_file:
-      - path: .env
+      # STUDIO_ENV_FILE lets a second stack on the same machine use its own file.
+      - path: ${STUDIO_ENV_FILE:-.env}
         required: false
     environment:
       # Container-internal values; these override anything in .env.
@@ -36,7 +37,7 @@ services:
     ports:
       # Bound to the server's loopback only. The public reaches the app through
       # the tunnel; administrators can use `ssh -L 8765:127.0.0.1:8765 server`.
-      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:${STUDIO_ADMIN_PORT:-8765}:8765"
 
   postgres:
     image: postgres:17.11-alpine

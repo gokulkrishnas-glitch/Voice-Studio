@@ -1,0 +1,16 @@
+# Temporary public HTTPS URL with no account and no domain (Cloudflare quick tunnel).
+#
+#   docker compose -f docker-compose.yml -f deploy/quick-tunnel.yml up -d
+#   docker compose -f docker-compose.yml -f deploy/quick-tunnel.yml logs quick-tunnel | grep trycloudflare
+#
+# The URL is random and changes whenever this container is recreated. It works
+# only while this machine is on and awake. For a lasting address use the
+# "tunnel" or "caddy" profile on a server (docs/deployment.md).
+services:
+  quick-tunnel:
+    image: cloudflare/cloudflared:2026.11.0
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://studio:8765
+    depends_on:
+      studio:
+        condition: service_healthy

@@ -20,6 +20,32 @@ the Oracle account to Pay As You Go, which still doesn't charge for Always Free
 resources, to avoid reclamation. Check Oracle's current Always Free page, set a
 budget alert at $1, and keep off-server backups (step 7) either way.
 
+## Fastest: a temporary URL from any machine (no account)
+
+For a quick alpha test before the server exists, run the full production stack
+(PostgreSQL, HTTPS, sign-up limited to your org) on any machine with Docker and
+expose it through a free Cloudflare **quick tunnel**:
+
+1. Create `.env.live` (git-ignored): copy `.env`, then set
+   `STUDIO_ENV_FILE=.env.live`, `STUDIO_ADMIN_PORT=8796`,
+   `POSTGRES_PASSWORD=<random>`, `STUDIO_SECURE_COOKIE=1`,
+   `STUDIO_SIGNUP_DOMAINS=<your org domain>`, and (for voice generation)
+   `VOICE_CREDENTIALS_FILE=/run/secrets/chatterbox_voice_api.txt` with the file
+   copied into `secrets/`.
+2. Run:
+
+```bash
+scripts/quick_url.sh
+```
+
+It prints the public `https://….trycloudflare.com` address. The address is
+random and **changes whenever the tunnel restarts** (reboot, Docker restart).
+Run the script again to get the new one; it updates the studio automatically.
+It works only while that machine is on and awake. Stop it with
+`scripts/quick_url.sh stop` (data is kept).
+
+For a lasting address, set up the server below.
+
 ---
 
 ## 1. Create the server (Oracle Cloud)
