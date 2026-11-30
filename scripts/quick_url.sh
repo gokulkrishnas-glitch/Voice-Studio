@@ -12,6 +12,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -f .env.live ]] || { echo "Create .env.live first (see comments in this script)."; exit 1; }
+
+# The live stack must be managed from one folder only (the one named in
+# STUDIO_LIVE_DIR inside .env.live); a second copy would fight over it.
+owner="$(grep -E '^STUDIO_LIVE_DIR=' .env.live 2>/dev/null | cut -d= -f2-)"
+if [[ -n "$owner" && "$(cd "$owner" 2>/dev/null && pwd -P)" != "$(pwd -P)" ]]; then
+  echo "This live site is managed from $owner, not $(pwd). Run the script there."
+  exit 1
+fi
 export COMPOSE_PROJECT_NAME=voicestudio-live
 export COMPOSE_FILE="docker-compose.yml:deploy/quick-tunnel.yml"
 export COMPOSE_ENV_FILES=.env.live

@@ -58,6 +58,21 @@ example `~/VoiceStudioLive`, a `git clone` of this repo plus `.env.live` and
 folders. Remove with `scripts/autoheal_install.sh uninstall`; the log is
 `~/Library/Logs/voicestudio-autoheal.log`. Update the live copy with
 `git pull && scripts/quick_url.sh` in that folder.
+Add `STUDIO_LIVE_DIR=<that folder>` to its `.env.live`; the scripts then refuse
+to run from any other copy, so two folders never fight over one live stack.
+
+**Lid closed:** a MacBook sleeps when its lid closes, which stops Docker,
+auto-heal and the tunnel (Cloudflare then deletes the tunnel, so the address
+changes after waking). To keep serving with the lid closed, disable sleep and
+keep the Mac plugged in:
+
+```bash
+sudo pmset -a disablesleep 1
+```
+
+Undo with `sudo pmset -a disablesleep 0`. Don't carry the Mac in a bag while
+this is on; it stays fully awake. Auto-heal notifies when an unplugged Mac
+drops below 20 % battery.
 
 For a lasting address, set up the server below.
 
