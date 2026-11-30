@@ -42,7 +42,11 @@ wait_for_url() {
   echo "The tunnel did not report a URL. See: docker compose logs quick-tunnel"; exit 1
 }
 
-docker compose up -d --build >/dev/null 2>&1
+if [[ -n "${QUICK_URL_NO_BUILD:-}" ]]; then
+  docker compose up -d >/dev/null 2>&1
+else
+  docker compose up -d --build >/dev/null 2>&1
+fi
 wait_for_url
 # A quick tunnel that lost its connection for long (sleep, network drop) is
 # deleted by Cloudflare and never comes back: replace it with a fresh one.
@@ -62,4 +66,5 @@ for _ in $(seq 1 60); do
   [[ "$(check "$url/api/health" || true)" == *'"ok"'* ]] && break
   sleep 2
 done
+echo "$url" > LIVE_URL.txt
 echo "$url"

@@ -13,3 +13,4 @@ dist/
 .ruff_cache/
 secrets/
 backups/
+LIVE_URL.txt
