@@ -4,6 +4,7 @@ import json
 import os
 import re
 import threading
+import time
 from typing import Any
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -212,15 +213,39 @@ def render_backup(store, recipe):
                 "SELECT profile FROM voice_versions WHERE id=?", (recipe["character_id"],)
             ).fetchone()
         profile = json.loads(row["profile"]) if row else None
+    profile = profile or {}
+    note = recipe.get("note", recipe.get("direction_note", "")) or ""
+    arc = recipe.get("emotion_arc") or []
     direction = "\n".join(filter(None, [
-        f"Character: {profile.get('name')}" if profile else f"Character: {recipe['character_id']}",
-        f"Voice and accent: {profile.get('sound')}" if profile and profile.get("sound") else "",
-        f"Delivery: {profile.get('delivery')}" if profile and profile.get("delivery") else "",
-        f"Director's note: {recipe.get('direction_note')}" if recipe.get("direction_note") else "",
+        f"Voice and accent: {profile['sound']}" if profile.get("sound") else "",
+        f"Delivery: {profile['delivery']}" if profile.get("delivery") else "",
+        f"Correction: {profile['correction']}" if profile.get("correction") else "",
+        f"Director: {note.strip()}" if note.strip() else "",
+        ("Emotion arc (shift clearly at each phrase): "
+         + " -> ".join(f'"{s.get("phrase", "").strip()}" {s.get("emotion", "")}' for s in arc)) if arc else "",
     ]))
+    voice = backup_voice(profile, recipe["character_id"])
     try:
-        audio = perform_line(recipe["text"], backup_voice(profile, recipe["character_id"]),
-                             direction, recipe["emotion"])
+        spans = arc_spans(recipe["text"], arc)
+        audio = None
+        if spans:
+            # gpt-audio holds one mood per call, so an emotion arc is performed
+            # phrase by phrase in the same voice and joined with short breaths.
+            # The whole-line note is left out of phrase calls: it describes the
+            # line's overall shape ("build to a shout, then collapse"), which the
+            # arc already encodes, and per phrase it invites improvisation.
+            base = "\n".join(l for l in direction.splitlines()
+                             if not l.startswith(("Emotion arc", "Director:")))
+            try:
+                parts = []
+                for i, (phrase, emotion) in enumerate(spans, 1):
+                    cue = f"Phrase {i} of {len(spans)} of one continuous line; play it {emotion}."
+                    parts.append(perform_line(phrase, voice, "\n".join(filter(None, [base, cue])), emotion))
+                audio = join_phrases(parts, [e for _, e in spans])
+            except VoiceAIError:
+                audio = None  # fall back to one whole-line performance
+        if audio is None:
+            audio = perform_line(recipe["text"], voice, direction, recipe["emotion"])
         duration = mp3_duration(audio)
     except VoiceAIError as exc:
         raise ProviderFailure(f"Backup voice failed: {exc}") from None
@@ -229,13 +254,70 @@ def render_backup(store, recipe):
     return audio, duration
 
 
+def arc_spans(text, arc):
+    """[(phrase, emotion)] when an arc covers the line with 2+ emotions, else []."""
+    spans = [(str(a.get("phrase", "")).strip(), str(a.get("emotion", "")).strip())
+             for a in arc or [] if str(a.get("phrase", "")).strip()]
+    if len(spans) < 2 or len({e for _, e in spans}) < 2:
+        return []
+    squash = lambda t: re.sub(r"\W+", "", t.lower())  # noqa: E731
+    return spans if squash("".join(p for p, _ in spans)) == squash(text) else []
+
+
+# gpt-audio normalises every response to the same loudness, so a shout comes
+# back as loud as a murmur. Re-apply the dynamics an arc implies (dB).
+EMOTION_GAIN_DB = {"panic": 4.0, "angry": 4.0, "happy": 1.5, "playful": 1.5, "fear": 0.0,
+                   "neutral": 0.0, "bored": -2.0, "calm": -2.0, "gentle": -2.0, "sad": -3.0}
+
+
+def join_phrases(parts, emotions=None, gap=0.18):
+    """Concatenate MP3 phrases with short breaths, trimming edge silence and
+    restoring per-emotion loudness; the result is peak-limited."""
+    import numpy as np
+    from .mixdown import SR, Decoder, encode_mp3
+    import tempfile as _tmp
+
+    chunks = []
+    for i, data in enumerate(parts):
+        with _tmp.NamedTemporaryFile(suffix=".mp3") as f:
+            f.write(data)
+            f.flush()
+            x = Decoder().load(f.name).copy()
+        loud = np.flatnonzero(np.abs(x) > 0.01)
+        if len(loud):
+            x = x[max(0, loud[0] - int(0.03 * SR)): loud[-1] + int(0.06 * SR)]
+        if emotions and i < len(emotions):
+            x = x * (10 ** (EMOTION_GAIN_DB.get(emotions[i], 0.0) / 20))
+        if i:
+            chunks.append(np.zeros(int(gap * SR), dtype=np.float32))
+        chunks.append(x)
+    from .mixdown import finish
+    out = np.concatenate(chunks)
+    return encode_mp3(finish(out, normalize=float(np.max(np.abs(out))) > 0.95), 128)
+
+
+# Chatterbox circuit breaker, per provider instance: after a definite failure
+# (quota used, credentials missing, request rejected) skip Chatterbox and its
+# Sol planning call for a while and render with the backup directly. Saves a
+# failing request plus ~400 planning tokens per render while it is down.
+_chatterbox_paused: dict[int, tuple[float, str]] = {}
+
+
+def _chatterbox_pause(provider):
+    until, reason = _chatterbox_paused.get(id(provider), (0.0, ""))
+    return reason if until > time.time() else ""
+
+
 def run_one(store, provider, ai=None):
     job = store.next_job()
     if not job:
         return False
     try:
         recipe = json.loads(job["recipe"])
-        if ai and recipe["direction_note"].strip():
+        forced_off = os.getenv("VOICE_RENDERER", "auto").strip().lower() == "openai"
+        paused = "" if forced_off else _chatterbox_pause(provider)
+        use_chatterbox = not forced_off and not (paused and backup_available())
+        if use_chatterbox and ai and recipe["direction_note"].strip():
             try:
                 recipe["emotion"] = ai.plan(recipe)
             except Exception as exc:
@@ -253,8 +335,10 @@ def run_one(store, provider, ai=None):
                     "UPDATE jobs SET recipe=? WHERE id=?", (job["recipe"], job["id"])
                 )
         engine, note = "chatterbox", ""
-        if os.getenv("VOICE_RENDERER", "auto").strip().lower() == "openai":
+        if forced_off:
             primary = ProviderFailure("Chatterbox is switched off (VOICE_RENDERER=openai).")
+        elif not use_chatterbox:
+            primary = ProviderFailure(paused)
         else:
             primary = None
             try:
@@ -262,6 +346,9 @@ def run_one(store, provider, ai=None):
                 audio, duration = provider.generate(recipe, reference)
             except ProviderFailure as exc:
                 primary = exc
+                if not exc.uncertain:
+                    wait = float(os.getenv("VOICE_CHATTERBOX_RETRY_SECONDS", "600"))
+                    _chatterbox_paused[id(provider)] = (time.time() + wait, str(exc))
         if primary is not None:
             # Fall back only when Chatterbox definitely produced nothing; an
             # uncertain dispatch may have been generated and billed already.

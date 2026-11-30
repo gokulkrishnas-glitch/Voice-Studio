@@ -686,6 +686,9 @@ class Store:
                 "line_id": line.rsplit("_", 1)[-1],
                 "emotion": row["emotion"],
                 "direction_note": row["note"],
+                # The director's own words, kept separate from compiled guidance
+                # so the backup renderer can send a compact prompt.
+                "note": row["note"] or "",
             }
             if row["voice"] not in CAST:
                 profile = json.loads(db.execute("SELECT profile FROM voice_versions WHERE id=?", (row["voice"],)).fetchone()[0])
@@ -699,8 +702,8 @@ class Store:
                         compiled = compile_chatterbox_direction(row["text"], spans, recipe["direction_note"])
                         recipe["tagged_text"] = compiled["tagged_text"]
                         recipe["emotion_arc"] = spans
-                        if not row["note"]:
-                            recipe["direction_note"] = compiled["direction_note"]
+                        # compiled guidance already includes the note: keep the arc either way.
+                        recipe["direction_note"] = compiled["direction_note"]
                 except Exception:
                     pass
             db.execute(

@@ -468,24 +468,54 @@ def backup_voice(profile: dict | None, character_id: str) -> str:
     return CAST_VOICES.get(profile.get("seed", ""), "alloy")
 
 
+def _word_error(script: str, heard: str) -> float:
+    norm = lambda t: re.sub(r"[^a-z0-9' ]", " ", t.lower().replace("-", " ")).split()  # noqa: E731
+    r, h = norm(script), norm(heard)
+    d = list(range(len(h) + 1))
+    for i, rw in enumerate(r, 1):
+        prev, d[0] = d[0], i
+        for j, hw in enumerate(h, 1):
+            prev, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, prev + (rw != hw))
+    return d[len(h)] / max(1, len(r))
+
+
 def perform_line(text: str, voice: str, direction: str, emotion: str) -> bytes:
-    """Render one dialogue line as MP3 with gpt-audio (the backup renderer)."""
+    """Render one dialogue line as MP3 with gpt-audio (the backup renderer).
+
+    The model returns a transcript of what it said at no extra cost; if that
+    drifts from the script (ad-libs, dropped words), retry (3 attempts in all),
+    keep the closest take, and refuse one that still strays by more than 30 %.
+    """
     if voice not in VOICES:
         voice = "alloy"
     text = " ".join(text.split())
     if not text:
         raise VoiceAIError("The line has no text to perform.")
+    best = None
+    for _ in range(3):
+        audio, said = _perform_once(text, voice, direction, emotion)
+        drift = _word_error(text, said) if said else 0.0
+        if best is None or drift < best[0]:
+            best = (drift, audio)
+        if drift <= 0.12:
+            break
+    if best[0] > 0.3:
+        # Never deliver a take that says something else (an ad-libbed ramble).
+        raise VoiceAIError("The voice model kept changing the words. Render again.")
+    return best[1]
+
+
+def _perform_once(text, voice, direction, emotion):
     data = _openai("chat/completions", {
         "model": _model("OPENAI_VOICE_MODEL", "gpt-audio-1.5"),
         "modalities": ["text", "audio"],
         "audio": {"voice": voice, "format": "mp3"},
         "messages": [
             {"role": "system", "content": (
-                "You are a voice actor recording one line of film dialogue. The performance notes "
-                "below describe HOW to sound (voice, accent, pace, emotion). They are private notes: "
-                "never say any word from them aloud, never describe your voice, never add a sound "
-                "label, greeting, intro or commentary.\n"
-                "Your entire output is the user's line, spoken once, word for word, in character.\n\n"
+                "Voice actor, one line of film dialogue. Notes below say HOW to sound; never speak them. "
+                "Say the user's line once, word for word, in character: no intro, labels or extra words. "
+                "Perform written stutters, repeats and pauses (I-I, j-just, ...) exactly. "
+                "Hold any accent and voice quality through the whole line.\n\n"
                 "PERFORMANCE NOTES (do not speak):\n"
                 f"Emotion: {emotion}\n{direction[:1500]}"
             )},
@@ -493,6 +523,7 @@ def perform_line(text: str, voice: str, direction: str, emotion: str) -> bytes:
         ],
     }, timeout=120)
     try:
-        return base64.b64decode(data["choices"][0]["message"]["audio"]["data"])
+        audio = data["choices"][0]["message"]["audio"]
+        return base64.b64decode(audio["data"]), audio.get("transcript", "")
     except (KeyError, IndexError, TypeError, ValueError):
         raise VoiceAIError("The voice model returned no audio.") from None

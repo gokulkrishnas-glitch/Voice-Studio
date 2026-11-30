@@ -25,6 +25,23 @@ class Findings(BaseModel):
     findings: list[Finding] = Field(max_length=6)
 
 
+def clip_seconds(audio, seconds):
+    """First `seconds` of an MP3/WAV as WAV; unchanged if already short or unreadable."""
+    try:
+        import miniaudio
+        from .mixdown import SR, encode_wav
+        import numpy as np
+
+        decoded = miniaudio.decode(audio, output_format=miniaudio.SampleFormat.SIGNED16,
+                                   nchannels=1, sample_rate=SR)
+        if decoded.num_frames <= SR * seconds:
+            return audio
+        samples = np.frombuffer(decoded.samples, dtype=np.int16)[: SR * seconds].astype(np.float32) / 32768
+        return encode_wav(samples)
+    except Exception:
+        return audio
+
+
 def model(name, default):
     """Model IDs are configurable so a deprecation needs no code change."""
     return os.getenv(name, "").strip() or default
@@ -181,12 +198,18 @@ class OpenAIReview:
         )
         return self.request("audio/transcriptions", body, content_type)["text"]
 
+    # Set once the account turns out to have no access to the alignment model,
+    # so later reviews skip a call that can only fail.
+    align_unavailable = ""
+
     def align(self, audio):
         """Word-level timestamps for pinpointing findings on the take timeline.
 
         OpenAI documents timestamp_granularities only for whisper-1, which stays
         available until February 2027. Override with OPENAI_ALIGN_MODEL.
         """
+        if OpenAIReview.align_unavailable:
+            raise ProviderFailure(OpenAIReview.align_unavailable)
         body, content_type = _multipart(
             [
                 ("model", model("OPENAI_ALIGN_MODEL", "whisper-1")),
@@ -195,7 +218,12 @@ class OpenAIReview:
             ],
             audio,
         )
-        words = self.request("audio/transcriptions", body, content_type).get("words") or []
+        try:
+            words = self.request("audio/transcriptions", body, content_type).get("words") or []
+        except ProviderFailure as exc:
+            if "HTTP 403" in str(exc) or "HTTP 404" in str(exc):
+                OpenAIReview.align_unavailable = "Word timing model unavailable on this account."
+            raise
         return [
             {"word": str(w["word"]), "start": float(w["start"]), "end": float(w["end"])}
             for w in words
@@ -210,7 +238,9 @@ class OpenAIReview:
                 + json.dumps(context),
             }
         ]
-        for clip in (audio, reference):
+        # The reference only establishes the voice's identity: 12 s is plenty,
+        # and audio input is billed by duration.
+        for clip in (audio, clip_seconds(reference, 12)):
             parts.append(
                 {
                     "type": "input_audio",

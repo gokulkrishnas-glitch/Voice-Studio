@@ -50,3 +50,28 @@ studio cast maps Theo → verse, Mara → sage, Ben → onyx. Settings:
 `VOICE_BACKUP=0` disables the fallback; `VOICE_RENDERER=openai` skips Chatterbox.
 The backup is not a voice clone: uploaded or shaped references are matched by
 description, not cloned.
+
+## Does the render match what the user asked for?
+
+`scripts/eval_dialogue.py` renders 8 directed lines (numbers, panic, whisper,
+written stutter, slow/sad, emotion arc + note, accented character, 230-char
+line) through the real worker path and reports word accuracy (independent
+transcription vs script), a 1-5 direction score, and tokens per render.
+Measured 30 Nov 2026 on the gpt-audio backup (Chatterbox quota exhausted):
+
+* Word accuracy 97-100 % on plain lines; written stutters are now performed.
+* Emotion arcs: gpt-audio keeps one mood per call and normalises loudness, so
+  arcs are performed phrase by phrase in the same voice, joined with short
+  breaths, and per-emotion gain is restored (angry/panic +4 dB, sad -3 dB).
+  The whole-line note is kept out of phrase calls (it caused an ad-libbed
+  ramble in testing). 3/3 arc renders word-perfect afterwards.
+* Every take is checked against the model's own transcript (free): up to 3
+  attempts; a take that still strays >30 % from the script is refused.
+* The 1-5 direction score from an audio model is noisy (the same render
+  technique scored 1, 3 and 5); prefer the objective measures above.
+
+Token use: ~120 prompt + ~25 audio tokens per second of speech per render.
+While Chatterbox is paused (circuit breaker, 10 min after a definite failure,
+VOICE_CHATTERBOX_RETRY_SECONDS) the Sol planning call (~160 tokens) and the
+failing Chatterbox request are skipped. Reviews send at most 12 s of the
+reference voice and stop calling a word-timing model the account cannot use.
