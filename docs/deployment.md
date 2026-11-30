@@ -44,6 +44,21 @@ Run the script again to get the new one; it updates the studio automatically.
 It works only while that machine is on and awake. Stop it with
 `scripts/quick_url.sh stop` (data is kept).
 
+**Auto-heal (macOS):** a sleeping Mac loses its quick tunnel. Install a
+background job that checks every 2 minutes and replaces a dead tunnel, saving
+the current address to `LIVE_URL.txt` and posting a notification:
+
+```bash
+scripts/autoheal_install.sh
+```
+
+Run the live copy from a folder **outside** Documents/Desktop/Downloads (for
+example `~/VoiceStudioLive`, a `git clone` of this repo plus `.env.live` and
+`secrets/`): macOS privacy protection does not let background jobs read those
+folders. Remove with `scripts/autoheal_install.sh uninstall`; the log is
+`~/Library/Logs/voicestudio-autoheal.log`. Update the live copy with
+`git pull && scripts/quick_url.sh` in that folder.
+
 For a lasting address, set up the server below.
 
 ---
