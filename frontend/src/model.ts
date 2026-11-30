@@ -233,6 +233,8 @@ export interface ExportRecord {
   sections: { scene: string; title: string; start: number; end: number }[];
   skipped: { scene: string; line: string | null; speaker: string; reason: string }[];
   audio_url: string;
+  /** ZIP with full movie, each scene, every dialogue line and cue sheet ("" if none). */
+  package_url?: string;
 }
 export interface Studio {
   projects: Project[];

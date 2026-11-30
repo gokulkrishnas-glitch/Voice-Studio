@@ -1,5 +1,5 @@
 import React, { FormEvent, useEffect, useRef, useState } from "react";
-import { api, apiBlob, Studio, VoiceDraft, VoiceVersion, VoicePrediction } from "./model";
+import { api, apiBlob, mediaUrl, Studio, VoiceDraft, VoiceVersion, VoicePrediction } from "./model";
 import { Player } from "./Player";
 import { shapeReference } from "./voiceDesign";
 import { ReferenceInput } from "./ReferenceInput";
@@ -990,9 +990,29 @@ export function Characters({ studio, refresh, report }: Props) {
               <audio
                 controls
                 key={current.id}
-                src={`/api/cast/${current.id}/audio`}
+                src={mediaUrl(`/api/cast/${current.id}/audio`)}
                 preload="metadata"
               />
+              <div className="buttons character-downloads">
+                <a className="master-download-btn" download
+                  href={mediaUrl(`/api/cast/${current.id}/audio?download=${encodeURIComponent(`${current.name} v${current.version} voice`)}`)}>
+                  ⬇ Reference voice
+                </a>
+                {(() => {
+                  const latest = studio.takes.filter((t) => t.line === current.id).at(-1);
+                  return latest ? (
+                    <a className="master-download-btn" download
+                      href={mediaUrl(`/api/takes/${latest.id}/audio?download=${encodeURIComponent(`${current.name} v${current.version} audition`)}`)}>
+                      ⬇ Latest audition
+                    </a>
+                  ) : null;
+                })()}
+                <a className="master-download-btn" download
+                  href={mediaUrl(`/api/characters/export?character=${encodeURIComponent(current.character)}`)}
+                  title="Every version: reference voice, latest audition, profile">
+                  ⬇ All versions (ZIP)
+                </a>
+              </div>
               <div className="buttons">
                 <button
                   disabled={current.active || busy}
@@ -1087,6 +1107,16 @@ export function Characters({ studio, refresh, report }: Props) {
                 ))}
               </select>
             </label>
+            {!archived && filtered.length > 0 && (
+              <a
+                className="master-download-btn export-movie-btn"
+                href={mediaUrl(`/api/characters/export?collection=${encodeURIComponent(filter)}`)}
+                download
+                title="Reference voice, latest audition and profile of every character shown"
+              >
+                ⬇ Export {filter === "*" ? "all" : filter || "independent"} voices (ZIP)
+              </a>
+            )}
             <button
               className="text-button"
               onClick={() => {

@@ -8,15 +8,21 @@ A director exports finished audio at three levels:
 | --- | --- | --- |
 | One line | Player → *Download Master Scene Mix* | Dialogue + bed + Foley for one take (WAV) |
 | One scene | Scene bar → *📥 WAV* / *📥 MP3* | Every line of the scene in sequence order |
-| Many scenes | Sidebar → **Export audio** | Chosen scenes, in a chosen order, as one continuous track |
+| Whole movie | Scene workspace → **🎬 Export movie** (header or scene bar) | Chosen scenes in order; optional ZIP package |
+| Character voices | Character voices → **Export … voices (ZIP)**; per character: reference, latest audition, all versions | Reference voice, latest audition and profile per character, plus a CSV |
 
-The Export audio page lets the director pick and reorder scenes and choose:
+Export lives where the work happens, not in a separate menu. The movie export
+dialog lets the director pick and reorder scenes and choose:
 
 - **Mix** — dialogue always; ambience, sound effects (Foley) and music cues on or off ("Dialogue only" gives a clean dialogue stem).
 - **Takes** — approved take per line; lines without one use their latest take unless *Approved takes only* is set, in which case they are skipped and listed.
 - **Timing** — pause between lines (0–5 s) and silence between scenes (0–15 s).
 - **Level** — optional peak normalisation to −1 dBFS; otherwise only a limiter prevents clipping.
 - **File** — WAV (24 kHz, 16-bit mono, lossless) or MP3 (48 kHz mono at 128/192/256/320 kbps).
+
+- **Movie package (ZIP, on by default)** — `<title>_full_movie`, `scenes/NN_<scene>` (cut from the
+  full render, so they match it exactly), `dialogue/NN_<scene>/NN_<speaker>_<line>` (every take used,
+  as recorded), `cue_sheet.csv` and a `README.txt` listing options and skipped lines.
 
 Each export keeps a timeline (cue sheet) of every line with start/end timecodes, scene, speaker, text and which take was used. It is shown in the page and downloadable as CSV for picture editors.
 
@@ -26,8 +32,8 @@ Each export keeps a timeline (cue sheet) of every line with start/end timecodes,
 | --- | --- |
 | Mix engine (numpy, no DB) | `backend/mixdown.py` — `render_scene`, `render_program`, `encode_wav`, `encode_mp3`, `fingerprint` |
 | Plans, caching, exports | `backend/store.py` — `scene_plan`, `render_master_composite`, `render_scene_master`, `create_export` |
-| API | `POST /api/exports`, `GET /api/exports/{id}/audio[?download=1]`, `DELETE /api/exports/{id}`, `GET /api/scenes/{id}/master-audio?format=wav|mp3` |
-| UI | `frontend/src/Export.tsx` (route `#export`), scene bar in `main.tsx` |
+| API | `POST /api/exports` (`package: true` for the ZIP), `GET /api/exports/{id}/audio[?download=1]`, `GET /api/exports/{id}/package`, `DELETE /api/exports/{id}`, `GET /api/scenes/{id}/master-audio?format=wav|mp3`, `GET /api/characters/export?collection=*|<movie>|` or `?character=<id>`, `GET /api/cast/{voice}/audio?download=<name>`, `GET /api/takes/{id}/audio?download=<name>` |
+| UI | `frontend/src/Export.tsx` in the "Export movie" dialog (`main.tsx`), scene bar, character page (`Characters.tsx`) |
 | Data | `exports` table (record, options, cues, sections, skipped lines); files in `<workspace>/exports/` |
 
 Timeline rules:

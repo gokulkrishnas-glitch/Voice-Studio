@@ -1169,6 +1169,22 @@ function SceneForm({
   );
 }
 
+function MovieExportDialog({ close, children }: { close: () => void; children: React.ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} className="movie-export-dialog" onClose={close} aria-label="Export movie">
+      <div className="modal-head">
+        <h2>Export movie</h2>
+        <button type="button" onClick={() => dialog.current?.close()} aria-label="Close">✕</button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
 function AddDialogueModal({
   scene,
   studio,
@@ -1457,12 +1473,14 @@ function SceneMasterAudioBar({
   studio,
   report,
   readOnly = false,
+  openMovieExport,
 }: {
   scene: Scene;
   lines: Line[];
   studio: Studio;
   report: (s: string) => void;
   readOnly?: boolean;
+  openMovieExport?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(Date.now());
@@ -1538,9 +1556,12 @@ function SceneMasterAudioBar({
           >
             📥 MP3
           </a>
-          <a href="#export" className="master-download-btn" title="Merge several scenes and choose export options">
-            Export options…
-          </a>
+          {openMovieExport && (
+            <button type="button" className="master-download-btn export-movie-btn" onClick={openMovieExport}
+              title="Export every scene of this movie: full track, each scene, every line, cue sheet">
+              🎬 Export whole movie
+            </button>
+          )}
         </div>
       </div>
 
@@ -1575,12 +1596,13 @@ function SceneMasterAudioBar({
 function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<void> }) {
   const [library, setLibrary] = useState(location.hash === "#characters");
   const [soundLibrary, setSoundLibrary] = useState(location.hash === "#sounds");
-  const [exportView, setExportView] = useState(location.hash === "#export");
+  // Export lives inside the workflow: "#export" (old links) opens the movie export dialog.
+  const [movieExport, setMovieExport] = useState(location.hash === "#export");
   useEffect(() => {
     const navigate = () => {
       setLibrary(location.hash === "#characters");
       setSoundLibrary(location.hash === "#sounds");
-      setExportView(location.hash === "#export");
+      if (location.hash === "#export") setMovieExport(true);
     };
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
@@ -1770,13 +1792,6 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
         >
           Sound library
         </a>
-        <a
-          className={"library-link" + (exportView ? " current" : "")}
-          href="#export"
-          aria-current={exportView ? "page" : undefined}
-        >
-          Export audio
-        </a>
         <div className="nav-label">
           <span>Scenes</span>
           {canEdit && <button
@@ -1790,8 +1805,8 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
         <nav>
           {projectScenes.map((s, i) => (
             <button
-              aria-current={!library && !soundLibrary && !exportView && s.id === scene?.id ? "page" : undefined}
-              className={!library && !soundLibrary && !exportView && s.id === scene?.id ? "nav-sel" : ""}
+              aria-current={!library && !soundLibrary && s.id === scene?.id ? "page" : undefined}
+              className={!library && !soundLibrary && s.id === scene?.id ? "nav-sel" : ""}
               key={s.id}
               onClick={() => {
                 location.hash = "studio";
@@ -1827,9 +1842,15 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
                 <strong>{activeProject.title}</strong> <i>/</i>{" "}
               </>
             ) : null}
-            {library ? "Character voices" : soundLibrary ? "Sound library" : exportView ? "Export audio" : scene ? scene.title : "Scene direction"}
+            {library ? "Character voices" : soundLibrary ? "Sound library" : scene ? scene.title : "Scene direction"}
           </span>
           <div className="header-actions">
+            {activeProject && projectScenes.length > 0 && (
+              <button className="export-movie-btn" onClick={() => setMovieExport(true)}
+                title="Export every scene of this movie">
+                🎬 Export movie
+              </button>
+            )}
             {canEdit && <button onClick={() => setForm(true)}>＋ Add scene</button>}
             <details className="account-menu">
               <summary aria-label="Account menu">
@@ -1864,21 +1885,6 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
             readOnly={!canEdit}
             canManageLibrary={ownsActiveProject}
           />
-        ) : exportView ? (
-          activeProject ? (
-            <ExportStudio
-              key={activeProject.id}
-              studio={studio}
-              projectId={activeProject.id}
-              projectTitle={activeProject.title}
-              scenes={projectScenes}
-              refresh={refresh}
-              report={report}
-              readOnly={!canEdit}
-            />
-          ) : (
-            <div className="workspace"><h1>Export audio</h1><p>Choose a project first.</p></div>
-          )
         ) : !scene ? (
           <div className="workspace empty-workspace">
             <div className="empty-project-card">
@@ -1936,6 +1942,7 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
               studio={studio}
               report={report}
               readOnly={!canEdit}
+              openMovieExport={() => setMovieExport(true)}
             />
 
             <div className="panels">
@@ -2109,6 +2116,26 @@ function StudioApp({ user, signOut }: { user: AuthUser; signOut: () => Promise<v
             setLine("");
           }}
         />
+      )}
+      {movieExport && activeProject && (
+        <MovieExportDialog
+          close={() => {
+            setMovieExport(false);
+            if (location.hash === "#export") history.replaceState(null, "", "#studio");
+          }}
+        >
+          <ExportStudio
+            key={activeProject.id}
+            studio={studio}
+            projectId={activeProject.id}
+            projectTitle={activeProject.title}
+            scenes={projectScenes}
+            refresh={refresh}
+            report={report}
+            readOnly={!canEdit}
+            embedded
+          />
+        </MovieExportDialog>
       )}
       {addLineModal && scene && (
         <AddDialogueModal

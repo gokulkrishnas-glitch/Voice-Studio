@@ -55,6 +55,7 @@ export function ExportStudio({
   refresh,
   report,
   readOnly = false,
+  embedded = false,
 }: {
   studio: Studio;
   projectId: string;
@@ -63,6 +64,8 @@ export function ExportStudio({
   refresh: () => Promise<void>;
   report: (message: string) => void;
   readOnly?: boolean;
+  /** Shown inside the scene workspace's "Export movie" dialog. */
+  embedded?: boolean;
 }) {
   const [order, setOrder] = useState<string[]>(() => scenes.map((s) => s.id));
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(scenes.map((s) => s.id)));
@@ -76,6 +79,7 @@ export function ExportStudio({
   const [format, setFormat] = useState<"wav" | "mp3">("mp3");
   const [bitrate, setBitrate] = useState(192);
   const [title, setTitle] = useState("");
+  const [makePackage, setMakePackage] = useState(true);
   const [busy, setBusy] = useState(false);
   const [openCues, setOpenCues] = useState<string | null>(null);
 
@@ -125,6 +129,7 @@ export function ExportStudio({
         bitrate,
         approved_only: approvedOnly,
         title,
+        package: makePackage,
         options: { ambience, foley, music, line_gap: lineGap, scene_gap: sceneGap, normalize },
       });
       await refresh();
@@ -148,11 +153,11 @@ export function ExportStudio({
   };
 
   return (
-    <div className="workspace export-studio">
+    <div className={"export-studio" + (embedded ? " embedded" : " workspace")}>
       <div className="library-hero">
         <div>
           <span className="eyebrow">FINAL AUDIO</span>
-          <h1>Export audio</h1>
+          {!embedded && <h1>Export audio</h1>}
           <p>
             Merge scenes of <b>{projectTitle}</b> into one continuous track, in the order you choose.
             Each line uses its approved take; lines without one use their latest take unless you
@@ -252,13 +257,21 @@ export function ExportStudio({
                 </label>
               )}
             </div>
+            <label className="export-check-row">
+              <input type="checkbox" checked={makePackage} onChange={(e) => setMakePackage(e.target.checked)} />
+              Movie package (ZIP) <small>full movie + each scene + every dialogue line + cue sheet</small>
+            </label>
             <label>
               Title <small>(optional)</small>
               <input value={title} maxLength={120} placeholder={`${projectTitle} · ${selected.length} scenes`}
                 onChange={(e) => setTitle(e.target.value)} />
             </label>
             <button type="button" className="primary export-go" disabled={readOnly || busy || !selected.length} onClick={render}>
-              {readOnly ? "Viewer access · cannot export" : busy ? "Rendering…" : `Render ${selected.length} scene${selected.length === 1 ? "" : "s"}`}
+              {readOnly
+                ? "Viewer access · cannot export"
+                : busy
+                  ? "Rendering…"
+                  : `${makePackage ? "Export movie package" : "Render"} · ${selected.length} scene${selected.length === 1 ? "" : "s"}`}
             </button>
           </section>
         </div>
@@ -284,8 +297,13 @@ export function ExportStudio({
                 </small>
               </div>
               <div className="export-inline-actions">
+                {rec.package_url && (
+                  <a className="master-download-btn primary-download" href={mediaUrl(rec.package_url)} download>
+                    📦 Download package (ZIP)
+                  </a>
+                )}
                 <a className="master-download-btn" href={mediaUrl(`${rec.audio_url}?download=1`)} download>
-                  📥 Download
+                  📥 Full movie ({rec.format.toUpperCase()})
                 </a>
                 <button type="button" onClick={() => downloadCueSheet(rec)}>Cue sheet (CSV)</button>
                 <button type="button" onClick={() => setOpenCues(openCues === rec.id ? null : rec.id)}>

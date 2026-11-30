@@ -2618,3 +2618,13 @@ dialog label,
 .design-source.estimate { background: #fbeed3; color: #8a5a00; }
 
 .engine-badge { margin-left: 8px; padding: 2px 7px; border-radius: 999px; background: #fbeed3; color: #8a5a00; font-size: 11px; font-weight: 700; }
+
+/* Movie export inside the scene workspace */
+.movie-export-dialog { width: min(1180px, 96vw); max-height: 92vh; overflow: auto; }
+.export-studio.embedded .library-hero { margin-bottom: 12px; }
+.export-studio.embedded .export-history { margin-top: 16px; }
+.export-movie-btn { border-color: #315c49; color: #1f4535; font-weight: 700; background: #eef6f1; }
+button.master-download-btn { cursor: pointer; font: inherit; }
+.master-download-btn.primary-download { background: #315c49; color: #fff; border-color: #315c49; }
+.character-downloads { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.character-downloads .master-download-btn, .library-toolbar .master-download-btn { padding: 6px 10px; border: 1px solid #bdcbc2; border-radius: 6px; font-size: 12px; text-decoration: none; }

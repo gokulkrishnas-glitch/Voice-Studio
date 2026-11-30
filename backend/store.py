@@ -143,6 +143,7 @@ class Store:
                 ("custom_sounds", "project", "TEXT NOT NULL DEFAULT ''"),
                 ("custom_sounds", "duration", "REAL NOT NULL DEFAULT 0"),
                 ("custom_sounds", "archived", "INTEGER NOT NULL DEFAULT 0"),
+                ("exports", "package", "TEXT NOT NULL DEFAULT ''"),
                 ("custom_sounds", "source", "TEXT NOT NULL DEFAULT 'upload'"),
                 ("custom_sounds", "provider", "TEXT NOT NULL DEFAULT ''"),
                 ("custom_sounds", "model", "TEXT NOT NULL DEFAULT ''"),
@@ -1201,11 +1202,13 @@ class Store:
                 record[key] = default
         record.pop("filename", None)
         record.pop("fingerprint", None)
+        package = record.pop("package", "") or ""
         record["audio_url"] = f"/api/exports/{row['id']}/audio"
+        record["package_url"] = f"/api/exports/{row['id']}/package" if package else ""
         return record
 
     def create_export(self, project, scene_ids, fmt="wav", bitrate=192, opts=None,
-                      approved_only=False, title=""):
+                      approved_only=False, title="", package=False):
         opts = (opts or MixOptions()).clean()
         if fmt not in ("wav", "mp3"):
             raise Problem(422, "Choose WAV or MP3.")
@@ -1234,13 +1237,15 @@ class Store:
         if not plans:
             raise Problem(409, "None of the chosen scenes have audio to export with these options.")
 
-        extra = {"format": fmt, "bitrate": bitrate if fmt == "mp3" else None}
+        extra = {"format": fmt, "bitrate": bitrate if fmt == "mp3" else None, "package": bool(package)}
         digest = fingerprint(plans, opts, extra)
         with self.connection() as db:
             same = db.execute(
                 "SELECT * FROM exports WHERE project=? AND fingerprint=?", (project, digest)
             ).fetchone()
-        if same and (self.root / "exports" / same["filename"]).is_file():
+        if same and (self.root / "exports" / same["filename"]).is_file() and (
+            not package or (same["package"] and (self.root / "exports" / same["package"]).is_file())
+        ):
             return self._export_record(same)
 
         try:
@@ -1259,18 +1264,148 @@ class Store:
             else f"{project_row['title']} · {len(sections)} scenes"
         )
         title = " ".join((title or "").split())[:120] or default_title
-        options = {**opts.__dict__, "approved_only": approved_only, "bitrate": extra["bitrate"]}
+        options = {**opts.__dict__, "approved_only": approved_only, "bitrate": extra["bitrate"],
+                   "package": bool(package)}
+        package_name = ""
+        if package:
+            package_name = self._write_package(
+                eid, project_row["title"], title, fmt, bitrate, samples, data,
+                cues, sections, skipped, options)
         with self.connection(True) as db:
             db.execute(
                 """INSERT INTO exports(id,project,title,scenes,format,options,filename,duration,
-                   size,fingerprint,cues,sections,skipped,created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   size,fingerprint,cues,sections,skipped,created_at,package)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (eid, project, title, json.dumps([p["scene"] for p in plans]), fmt,
                  json.dumps(options), filename, len(samples) / SR, len(data), digest,
-                 json.dumps(cues), json.dumps(sections), json.dumps(skipped), time.time()),
+                 json.dumps(cues), json.dumps(sections), json.dumps(skipped), time.time(),
+                 package_name),
             )
             row = db.execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone()
         return self._export_record(row)
+
+    @staticmethod
+    def _slug(text, limit=60):
+        return re.sub(r"[^A-Za-z0-9]+", "_", str(text or "")).strip("_")[:limit] or "untitled"
+
+    def _write_package(self, eid, project_title, title, fmt, bitrate, samples, full,
+                       cues, sections, skipped, options):
+        """ZIP: full programme, one file per scene, every dialogue take, cue sheet."""
+        import csv
+        import zipfile
+
+        top = self._slug(title, 80)
+        enc = (lambda x: encode_mp3(x, bitrate)) if fmt == "mp3" else encode_wav
+        name = f"{eid}.zip"
+        target = self.root / "exports" / name
+        temp = target.with_name(name + ".tmp")
+
+        def tc(seconds):
+            ms = int(round(seconds * 1000))
+            return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as z:
+            store_only = {"compress_type": zipfile.ZIP_STORED}
+            z.writestr(f"{top}/{top}_full_movie.{fmt}", full, **store_only)
+            scene_dirs = {}
+            for n, sec in enumerate(sections, 1):
+                scene_name = f"{n:02}_{self._slug(sec['title'])}"
+                scene_dirs[sec["scene"]] = scene_name
+                part = samples[int(round(sec["start"] * SR)):int(round(sec["end"] * SR))]
+                z.writestr(f"{top}/scenes/{scene_name}.{fmt}", enc(part), **store_only)
+            counters = {}
+            for cue in cues:
+                if cue.get("kind") != "dialogue" or not cue.get("take"):
+                    continue
+                try:
+                    path = self.media(cue["take"])
+                except Problem:
+                    continue
+                folder = scene_dirs.get(cue["scene"], "scene")
+                counters[folder] = counters.get(folder, 0) + 1
+                z.write(path, f"{top}/dialogue/{folder}/{counters[folder]:02}_"
+                              f"{self._slug(cue.get('speaker'), 30)}_{cue['line']}{path.suffix}",
+                        **store_only)
+            sheet = io.StringIO()
+            writer = csv.writer(sheet)
+            writer.writerow(["#", "Scene", "Line", "Type", "Speaker", "Text", "Start", "End",
+                             "Start (s)", "End (s)", "Take", "Take source"])
+            for i, c in enumerate(cues, 1):
+                writer.writerow([i, c.get("scene_title"), c.get("line"), c.get("kind"), c.get("speaker"),
+                                 c.get("text"), tc(c["start"]), tc(c["end"]), f"{c['start']:.3f}",
+                                 f"{c['end']:.3f}", c.get("take") or "", c.get("source")])
+            z.writestr(f"{top}/cue_sheet.csv", sheet.getvalue())
+            mix = [k for k in ("ambience", "foley", "music") if options.get(k)]
+            lines = [
+                f"{title}", f"Project: {project_title}",
+                f"Created: {time.strftime('%Y-%m-%d %H:%M')}",
+                f"Format: {fmt.upper()}" + (f" {bitrate} kbps" if fmt == "mp3" else " 24 kHz 16-bit"),
+                f"Mix: dialogue{(', ' + ', '.join(mix)) if mix else ' only'}",
+                f"Takes: {'approved only' if options.get('approved_only') else 'approved, else latest'}",
+                "", "Contents:",
+                f"  {top}_full_movie.{fmt}  all scenes in order",
+                "  scenes/              each scene on its own (cut from the full movie)",
+                "  dialogue/            every dialogue take used, as recorded",
+                "  cue_sheet.csv        start/end timecode of every line in the full movie",
+            ]
+            if skipped:
+                lines += ["", "Not included:"] + [
+                    f"  {s.get('speaker') or s.get('line') or s.get('scene')}: {s.get('reason')}" for s in skipped]
+            z.writestr(f"{top}/README.txt", "\n".join(lines) + "\n")
+        os.replace(temp, target)
+        return name
+
+    def export_package(self, export_id):
+        with self.connection() as db:
+            row = db.execute("SELECT title,package FROM exports WHERE id=?", (export_id,)).fetchone()
+        if not row or not row["package"]:
+            raise Problem(404, "This export has no package. Export again with the package option.")
+        path = self.root / "exports" / row["package"]
+        if not path.is_file():
+            raise Problem(410, "This package file is gone. Export again.")
+        return path, f"{self._slug(row['title'], 80)}.zip"
+
+    def voices_package(self, versions, all_versions=False):
+        """ZIP of character voices: reference recording, latest audition per
+        version and the voice profile, plus a summary CSV."""
+        import csv
+        import zipfile
+
+        buf = io.BytesIO()
+        summary = io.StringIO()
+        writer = csv.writer(summary)
+        writer.writerow(["Character", "Version", "Movie", "Vocal pattern", "Voice source", "Emotion",
+                         "Audition line", "Folder"])
+        with self.connection() as db, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, v in enumerate(versions, 1):
+                folder = f"{n:02}_{self._slug(v.get('name'))}" + (f"_v{v.get('version')}" if all_versions else "")
+                try:
+                    ref = self.reference(v["id"])
+                    if ref.is_file():
+                        z.write(ref, f"character_voices/{folder}/reference_voice{ref.suffix}",
+                                compress_type=zipfile.ZIP_STORED)
+                except Problem:
+                    pass
+                take = db.execute(
+                    "SELECT id FROM takes WHERE line=? ORDER BY rowid DESC LIMIT 1", (v["id"],)
+                ).fetchone()
+                if take:
+                    try:
+                        path = self.media(take["id"])
+                        z.write(path, f"character_voices/{folder}/latest_audition{path.suffix}",
+                                compress_type=zipfile.ZIP_STORED)
+                    except Problem:
+                        pass
+                keep = ("name", "version", "movie", "role", "personality", "look", "vocal_pattern", "brief",
+                        "sound", "delivery", "emotion", "audition", "correction", "reference_label",
+                        "openai_voice", "reference_script")
+                z.writestr(f"character_voices/{folder}/profile.json",
+                           json.dumps({k: v.get(k) for k in keep if v.get(k) not in (None, "")}, indent=2))
+                writer.writerow([v.get("name"), v.get("version"), v.get("movie") or "Independent",
+                                 v.get("vocal_pattern"), v.get("reference_label"), v.get("emotion"),
+                                 v.get("audition"), folder])
+            z.writestr("character_voices/characters.csv", summary.getvalue())
+        return buf.getvalue()
 
     def export_file(self, export_id):
         with self.connection() as db:

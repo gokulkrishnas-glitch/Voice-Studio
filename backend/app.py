@@ -103,6 +103,7 @@ class ExportRequest(BaseModel):
     bitrate: int = 192
     approved_only: bool = False
     title: str = Field(default="", max_length=120)
+    package: bool = False
     options: ExportOptions = Field(default_factory=ExportOptions)
 
 
@@ -882,7 +883,36 @@ def build_app(directory=None, provider=None, live=None, sound_provider=None):
             ),
             approved_only=data.approved_only,
             title=data.title,
+            package=data.package,
         )
+
+    @app.get("/api/exports/{export}/package")
+    def export_package(req: Request, export: str):
+        path, name = account_store(req).export_package(export)
+        return FileResponse(path, media_type="application/zip", filename=name)
+
+    @app.get("/api/characters/export")
+    def export_character_voices(req: Request, collection: str = "*", character: str = ""):
+        """ZIP of character voices visible here: one character (all its
+        versions) or the casting version of every character in a collection."""
+        access = request_access(req)
+        store = account_store(req)
+        state = store.project_state(access["project"]) if access["shared"] else store.state()
+        versions = [v for v in state["versions"] if not v.get("archived")]
+        if character:
+            chosen = sorted((v for v in versions if v["character"] == character), key=lambda v: v["version"])
+            label = chosen[0]["name"] if chosen else "character"
+        else:
+            chosen = [v for v in versions if v["active"] and (
+                collection == "*" or (v.get("movie") or "").casefold() == collection.casefold())]
+            chosen.sort(key=lambda v: (v.get("movie") or "", v.get("name") or ""))
+            label = "all" if collection == "*" else (collection or "independent")
+        if not chosen:
+            raise Problem(404, "No character voices to export here.")
+        data = store.voices_package(chosen, all_versions=bool(character))
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", f"{label}_voices").strip("_")[:80]
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{slug}.zip"'})
 
     @app.get("/api/exports/{export}/audio")
     def export_audio(req: Request, export: str, download: int = 0):
@@ -1190,8 +1220,12 @@ def build_app(directory=None, provider=None, live=None, sound_provider=None):
         return {"take": take}
 
     @app.get("/api/takes/{take}/audio")
-    def audio(req: Request, take: str):
-        return FileResponse(account_store(req).media(take), media_type="audio/mpeg")
+    def audio(req: Request, take: str, download: str = ""):
+        path = account_store(req).media(take)
+        if download:
+            name = re.sub(r"[^A-Za-z0-9]+", "_", download).strip("_")[:80] or "take"
+            return FileResponse(path, media_type="audio/mpeg", filename=f"{name}{path.suffix}")
+        return FileResponse(path, media_type="audio/mpeg")
 
     @app.get("/api/lines/{line}/download")
     def download(req: Request, line: str):
@@ -1209,9 +1243,13 @@ def build_app(directory=None, provider=None, live=None, sound_provider=None):
         )
 
     @app.get("/api/cast/{voice}/audio")
-    def cast_audio(req: Request, voice: str):
+    def cast_audio(req: Request, voice: str, download: str = ""):
         path = account_store(req).reference(voice)
-        return FileResponse(path, media_type="audio/wav" if path.suffix == ".wav" else "audio/mpeg")
+        media = "audio/wav" if path.suffix == ".wav" else "audio/mpeg"
+        if download:
+            name = re.sub(r"[^A-Za-z0-9]+", "_", download).strip("_")[:80] or "voice"
+            return FileResponse(path, media_type=media, filename=f"{name}{path.suffix}")
+        return FileResponse(path, media_type=media)
 
     dist = ROOT / "frontend/dist"
     if dist.is_dir():
